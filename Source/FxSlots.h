@@ -3355,6 +3355,21 @@ namespace fxs
                 std::copy (R + off, R + off + len, dryR.begin());
                 e->mix = mix; e->slotIndex = index; e->stores = stores;
                 e->process (L + off, R + off, len, p, bpm);
+                {
+                    // sécurité : un effet qui sort un niveau absurde (ou NaN) est remis à zéro et le son passe tel quel
+                    // (protège les oreilles et les enceintes ; vu sur le Mac Intel de GitHub avec l'effet Stéréo)
+                    bool bad = false;
+                    for (int i = 0; i < len && ! bad; ++i)
+                        bad = ! (std::abs (L[off + i]) < 16.0f) || ! (std::abs (R[off + i]) < 16.0f);
+                    if (bad)
+                    {
+                        e->reset();
+                        std::copy (dryL.begin(), dryL.begin() + len, L + off);
+                        std::copy (dryR.begin(), dryR.begin() + len, R + off);
+                        off += len;
+                        continue;
+                    }
+                }
                 if (def (t).selfMix) { off += len; continue; }
 
                 const float dg = wetOnly ? juce::jmin (1.0f, 2.0f * (1.0f - mix)) : 1.0f - mix;
