@@ -300,6 +300,7 @@ private:
         const auto& st = steps[(size_t) i];
         if (st.tab >= 0 && onTab) onTab (st.tab);
         next.setButtonText (i == (int) steps.size() - 1 ? fr ("C'est parti !") : fr ("Suivant"));
+        skip.setButtonText (fr ("Passer"));   // (traduit ici : la langue est connue quand la visite démarre)
         place();
         repaint();
     }

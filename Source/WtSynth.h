@@ -330,6 +330,7 @@ namespace wt
         std::atomic<float> uiPos[2] { { 0.0f }, { 0.0f } };   // position modulée affichée (oscillateur A / B)
         std::atomic<float> uiLfo[4] {};
         std::atomic<int> activeVoices { 0 };
+        float polyGain = 1.0f;
 
         Engine() { setTable (0, builtin (0)); setTable (1, builtin (0)); }
 
@@ -509,6 +510,12 @@ namespace wt
         {
             constexpr int ctrl = 16;   // les modulations sont recalculées tous les 16 échantillons
             const float sr = (float) sampleRate;
+            {
+                // plusieurs notes en même temps : le niveau baisse doucement (avant, un accord dépassait 0 dB et grésillait)
+                int act = 0; for (auto& v : voices) act += v.active ? 1 : 0;
+                const float target = 1.0f / std::sqrt ((float) juce::jmax (1, act));
+                polyGain += (target - polyGain) * (target < polyGain ? 0.6f : 0.15f);
+            }
             float* outL = buffer.getWritePointer (0);
             float* outR = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : nullptr;
             const float master = mix.load();
@@ -675,7 +682,7 @@ namespace wt
                             }
                         }
                         // niveau de sortie : au même niveau que les samples (avant, le synthé sortait ~10 dB trop bas)
-                        const float gOut = env * amp * 1.6f;
+                        const float gOut = env * amp * 1.35f * polyGain;
                         outL[start + s0 + i] += l * gOut;
                         if (outR != nullptr) outR[start + s0 + i] += r * gOut;
                     }

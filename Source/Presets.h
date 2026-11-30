@@ -232,7 +232,10 @@ namespace presets
 
     inline juce::Array<juce::File> userPresets()
     {
-        auto a = userFolder().findChildFiles (juce::File::findFiles, false, "*.vpreset");
+        // les anciens presets d usine (écrits par les versions d avant la v3.27) ne sont plus montrés : seulement ceux de l utilisateur
+        juce::Array<juce::File> a;
+        for (auto& f : userFolder().findChildFiles (juce::File::findFiles, false, "*.vpreset"))
+            if (auto x = juce::XmlDocument::parse (f); x == nullptr || ! x->getBoolAttribute ("factory")) a.add (f);
         a.sort();
         return a;
     }

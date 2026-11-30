@@ -478,6 +478,7 @@ void VariantProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     hostFilterBuf.ensureSize (8192);
     synth.setCurrentPlaybackSampleRate (sampleRate);
     sliceSynth.setCurrentPlaybackSampleRate (sampleRate);
+    sliceOut.setSize (2, juce::jmax (512, samplesPerBlock) * 2);
     wtSynth.prepare (sampleRate);
     wtMidi.ensureSize (4096);
     focusBuffer.ensureSize (4096);
@@ -591,6 +592,20 @@ void VariantProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             if (auto ppq = pos->getPpqPosition()) { ht.hasPpq = true; ht.ppq = *ppq; }
             if (auto ts = pos->getTimeSignature()) ht.num = juce::jlimit (1, 16, ts->numerator);
         }
+    // fenêtre « En direct » (onglet Son) : les notes qui arrivent du piano roll du logiciel (FL, Ableton, Logic…)
+    {
+        int w = liveWrite.load();
+        for (const auto meta : midi)
+        {
+            const auto m = meta.getMessage();
+            if (! m.isNoteOnOrOff()) continue;
+            liveBuf[(size_t) w] = { liveClock + meta.samplePosition / currentSampleRate, (juce::uint8) m.getNoteNumber(), (juce::uint8) m.getVelocity(), m.isNoteOn() };
+            w = (w + 1) % liveN;
+        }
+        liveWrite.store (w);
+        liveClock += n / currentSampleRate;
+        liveNow.store (liveClock);
+    }
     for (const auto meta : midi)   // notes tenues (pour Chroma en mode « Notes jouées »)
     {
         const auto m = meta.getMessage();
@@ -598,6 +613,7 @@ void VariantProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         else if (m.isNoteOff()) heldIn[(size_t) m.getNoteNumber()] = false;
         else if (m.isAllNotesOff() || m.isAllSoundOff()) heldIn.fill (false);
     }
+    if (const float ob = bpmOverride.load(); ob > 1.0f) ht.bpm = ob;   // tempo choisi dans Variant (colonne de droite) à la place de celui de FL
     hostBpm.store (ht.bpm);
     hostPpqA.store (ht.hasPpq ? ht.ppq : 0.0); hostBpmA.store (ht.bpm); hostPlayingA.store (ht.playing && ht.hasPpq);
    #if VARIANT_FX_ONLY
@@ -616,6 +632,16 @@ void VariantProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         float e = 0;
         for (int ch = 0; ch < buffer.getNumChannels(); ++ch) e = juce::jmax (e, buffer.getRMSLevel (ch, 0, n));
         outLevel.store (outLevel.load() * 0.7f + e * 0.3f);
+        int w = scopeWrite.load();
+        const int nch = buffer.getNumChannels();
+        for (int i = 0; i < n; ++i)
+        {
+            float v = 0.0f;
+            for (int ch = 0; ch < nch; ++ch) v += buffer.getSample (ch, i);
+            scopeBuf[(size_t) w] = nch > 0 ? v / (float) nch : 0.0f;
+            w = (w + 1) % scopeSize;
+        }
+        scopeWrite.store (w);
         midi.clear();
         return;
     }
@@ -671,7 +697,19 @@ void VariantProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     // 3. boutons de l'interface + pré-écoute du guide
     uiBuffer.clear();
     uiMidi.removeNextBlockOfMessages (uiBuffer, n);
-    midi.addEvents (uiBuffer, 0, n, 0);
+    {
+        // tout de suite au début du bloc (avant : étalé sur le bloc = retard quand on joue au clavier, surtout dans FL).
+        // Une note relâchée dans le même bloc que son départ s'arrête à la fin du bloc (jamais avant son départ :
+        // sinon le chop jouait parfois en entier).
+        std::array<bool, 128 * 16> started {};
+        for (const auto meta : uiBuffer)
+        {
+            const auto m = meta.getMessage();
+            if (m.isNoteOn()) { started[(size_t) ((m.getChannel() - 1) * 128 + m.getNoteNumber())] = true; midi.addEvent (m, 0); }
+            else if (m.isNoteOff() && started[(size_t) ((m.getChannel() - 1) * 128 + m.getNoteNumber())]) midi.addEvent (m, juce::jmax (0, n - 1));
+            else midi.addEvent (m, 0);
+        }
+    }
 
     // enregistrement (démarre à la première note jouée)
     if (recArmed.load() && recLock.tryEnter())
@@ -736,7 +774,11 @@ void VariantProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             if (sliceRecStarted.load()) sliceRecLen.store ((double) (blockStart + n - sliceRecStart) * beatsPerSample);
             sliceRecLock.exit();
         }
-        sliceSynth.renderNextBlock (buffer, padBuffer, 0, n);
+        // les chops du Sampler sortent sans les effets des couches (ils passaient dans la reverb / le delay mis automatiquement)
+        sliceOut.setSize (juce::jmax (1, buffer.getNumChannels()), n, false, false, true);
+        sliceOut.clear();
+        sliceSynth.renderNextBlock (sliceOut, padBuffer, 0, n);
+        sliceDryPending = true;
     }
     if (tapPlaying.load() && sliceSource.getNumSamples() > 0)
     {
@@ -811,6 +853,13 @@ void VariantProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         if (held != 0) fxs::host().heldMask = held;   // on garde le dernier accord joué quand on relâche
     }
     fxChain.process (buffer, slotParams, ht.bpm, ht.ppq, ht.playing && ht.hasPpq, pv ("spcWidth"), juce::Decibels::decibelsToGain (pv ("spcOut")));
+    if (sliceDryPending)
+    {
+        sliceDryPending = false;
+        const float outG = juce::Decibels::decibelsToGain (pv ("spcOut"));
+        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+            buffer.addFrom (ch, 0, sliceOut, juce::jmin (ch, sliceOut.getNumChannels() - 1), 0, n, outG);
+    }
     {
         const int lat = fxChain.latency (slotParams);   // Chroma en mode FFT : FL compense le retard
         if (lat != reportedLatency) { reportedLatency = lat; setLatencySamples (lat); }
@@ -893,6 +942,16 @@ void VariantProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         float e = 0;
         for (int ch = 0; ch < buffer.getNumChannels(); ++ch) e = juce::jmax (e, buffer.getRMSLevel (ch, 0, n));
         outLevel.store (outLevel.load() * 0.7f + e * 0.3f);
+        int w = scopeWrite.load();
+        const int nch = buffer.getNumChannels();
+        for (int i = 0; i < n; ++i)
+        {
+            float v = 0.0f;
+            for (int ch = 0; ch < nch; ++ch) v += buffer.getSample (ch, i);
+            scopeBuf[(size_t) w] = nch > 0 ? v / (float) nch : 0.0f;
+            w = (w + 1) % scopeSize;
+        }
+        scopeWrite.store (w);
     }
     if (takeState.load() == 2) takeCaptureAudio (buffer, n, blockStart);   // « Prise » : le son final (effets compris)
     midi.clear();
@@ -2232,6 +2291,7 @@ void VariantProcessor::getStateInformation (juce::MemoryBlock& dest)
     state.setProperty ("genMoodName", juce::String::fromUTF8 (moods::list()[(size_t) juce::jlimit (0, (int) moods::list().size() - 1, genSettings.mood)].name), nullptr);
     for (int s = 0; s < fxs::numSlots; ++s) if (fxNames[(size_t) s].isNotEmpty()) state.setProperty ("fxName" + juce::String (s + 1), fxNames[(size_t) s], nullptr);
     state.setProperty ("genBars", genSettings.bars, nullptr);
+    state.setProperty ("bpmOverride", (double) bpmOverride.load(), nullptr);
     state.setProperty ("genRich", genSettings.richness, nullptr);
     state.setProperty ("genChords", genSettings.chords, nullptr);
     state.setProperty ("genBass", genSettings.bass, nullptr);
@@ -2332,6 +2392,7 @@ void VariantProcessor::setStateInformation (const void* data, int size)
         genSettings.mood = juce::jlimit (0, (int) moods::list().size() - 1, genSettings.mood);
     }
     genSettings.bars     = tree.getProperty ("genBars", genSettings.bars);
+    bpmOverride.store ((float) (double) tree.getProperty ("bpmOverride", 0.0));
     genSettings.richness = tree.getProperty ("genRich", genSettings.richness);
     genSettings.chords   = tree.getProperty ("genChords", genSettings.chords);
     genSettings.bass     = tree.getProperty ("genBass", genSettings.bass);
@@ -3239,6 +3300,30 @@ juce::AudioProcessorEditor* VariantProcessor::createEditor()
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new VariantProcessor();
+}
+
+// Sampler : retirer le sample (les pads redeviennent vides)
+void VariantProcessor::clearSliceSample()
+{
+    sliceSynth.allNotesOff (0, false);
+    sliceSynth.clearSounds();
+    {
+        const juce::SpinLock::ScopedLockType l (sliceLock);
+        if (sliceSound != nullptr) retiredSlices.add (sliceSound);
+        sliceSound = nullptr;
+    }
+    sliceSource.setSize (0, 0);
+    sliceShared = nullptr;
+    sliceFile = juce::File();
+    sliceName = {};
+    chopSettings.resetAll();
+    sliceLayer = -1;
+    sliceManual = false;
+    sliceZones.clear();
+    sliceRegA = 0; sliceRegB = -1;
+    sliceCountNow.store (0);
+    lastSlice.store (-1);
+    ++sliceVersion;
 }
 
 //==============================================================================

@@ -4,10 +4,15 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
 
-project (Variant VERSION 3.28.0)
+project (Variant VERSION 3.29.0)
 
 # version publique (celle qu on envoie aux gens) : sans les outils du créateur (statistiques, bannir, messages)
 option(VARIANT_PUBLIC "Version publique sans outils createur" OFF)
+set(VARIANT_UI_LEVEL 3 CACHE STRING "Interface : 1 un peu optimisee, 2 optimisee, 3 ultra optimisee")
+# nom / code du plugin principal : permet d'installer plusieurs versions cote a cote (Variant 1, Variant 2...)
+set(VARIANT_NAME "Variant" CACHE STRING "Nom du plugin principal")
+set(VARIANT_CODE "Vos1" CACHE STRING "Code plugin (4 lettres, unique par version)")
+set(VARIANT_BUNDLE "com.variantaudio.variant" CACHE STRING "Bundle id")
 
 # formats : VST3 (FL, Ableton, Cubase, Bitwig…) partout, AU en plus sur Mac (Logic Pro, GarageBand)
 if(APPLE)
@@ -33,7 +38,7 @@ FetchContent_MakeAvailable(JUCE)
 
 juce_add_plugin(Variant
     COMPANY_NAME                "Variant Audio"
-    PRODUCT_NAME                "Variant"
+    PRODUCT_NAME                "${VARIANT_NAME}"
     IS_SYNTH                    TRUE
     NEEDS_MIDI_INPUT            TRUE
     NEEDS_MIDI_OUTPUT           FALSE
@@ -41,9 +46,9 @@ juce_add_plugin(Variant
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD     FALSE
     PLUGIN_MANUFACTURER_CODE    Vrnt
-    PLUGIN_CODE                 Vos1
+    PLUGIN_CODE                 ${VARIANT_CODE}
     VST3_CATEGORIES             Instrument Sampler
-    BUNDLE_ID                   com.variantaudio.variant
+    BUNDLE_ID                   ${VARIANT_BUNDLE}
     AU_MAIN_TYPE                kAudioUnitType_MusicDevice
     FORMATS                     ${VARIANT_FORMATS})
 
@@ -55,6 +60,7 @@ target_sources(Variant PRIVATE
 target_compile_definitions(Variant PUBLIC
     JUCE_WEB_BROWSER=0
     VARIANT_PUBLIC=$<BOOL:${VARIANT_PUBLIC}>
+    VARIANT_UI_LEVEL=${VARIANT_UI_LEVEL}
     JUCE_PLUGINHOST_VST3=1
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
@@ -105,7 +111,7 @@ function(variant_single_fx target product code type)
         FORMATS                     ${VARIANT_FX_FORMATS})
     target_sources(${target} PRIVATE Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/WheelHook.cpp)
     target_compile_definitions(${target} PUBLIC
-        VARIANT_FX_ONLY=1 VARIANT_SINGLE_FX=${type} VARIANT_PUBLIC=$<BOOL:${VARIANT_PUBLIC}>
+        VARIANT_FX_ONLY=1 VARIANT_SINGLE_FX=${type} VARIANT_PUBLIC=$<BOOL:${VARIANT_PUBLIC}> VARIANT_UI_LEVEL=${VARIANT_UI_LEVEL}
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_USE_MP3AUDIOFORMAT=1)
     if(MSVC)
         target_compile_options(${target} PRIVATE /utf-8 /MP)

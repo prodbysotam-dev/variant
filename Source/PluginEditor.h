@@ -6,6 +6,9 @@
 #include "SynthUI.h"
 #include "Telemetry.h"
 #include "WheelHook.h"
+#include "SideTicker.h"
+#include "ThemeArt.h"
+#include "AboutPanel.h"
 #include <map>
 
 // Aide : liste des raccourcis clavier
@@ -144,6 +147,14 @@ public:
     bool keyStateChanged (bool isKeyDown) override;
 
     static constexpr int baseW = 900, baseH = 730;
+    // taille logique (avant zoom) : libre en largeur et en hauteur, jamais sous le minimum
+    static inline const int minLogW = ui::sidebar() ? 960 : 760;   // V2 : la barre latérale prend de la largeur, les pages gardent la leur
+    static constexpr int minLogH = 560;
+    static int defLogW() { return ui::level >= 3 ? 1260 : (ui::level >= 2 ? 1080 : baseW); }
+    // forme de la fenêtre retenue à part pour chaque version d interface (Variant 1 / 2 / 3 partagent les réglages)
+    static juce::String sizeKey (const char* k) { return ui::level >= 3 ? juce::String (k) + "v3b" : (ui::level >= 1 ? juce::String (k) + juce::String (ui::level) : juce::String (k)); }
+    static int defLogH() { return ui::level >= 3 ? 780 : (ui::level >= 2 ? 760 : baseH); }
+    int logW = baseW, logH = baseH;
 
 private:
     // contenu dessiné à la taille "logique" puis agrandi
@@ -162,7 +173,8 @@ private:
     struct TouchWatch : juce::MouseListener
     {
         double last = 0.0;
-        void mouseDown (const juce::MouseEvent&) override { last = juce::Time::getMillisecondCounterHiRes(); }
+        void mouseDown (const juce::MouseEvent& e) override { last = juce::Time::getMillisecondCounterHiRes(); if (onDown) onDown (e); }
+        std::function<void (const juce::MouseEvent&)> onDown;
         void mouseDrag (const juce::MouseEvent&) override { last = juce::Time::getMillisecondCounterHiRes(); }
         void mouseUp (const juce::MouseEvent&) override { last = juce::Time::getMillisecondCounterHiRes(); }
         void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override { last = juce::Time::getMillisecondCounterHiRes(); }
@@ -278,7 +290,19 @@ private:
     void sayTip();
     void initObliterate();
 
-    juce::Rectangle<int> headerArea, pageArea, hintArea;
+    juce::Rectangle<int> headerArea, pageArea, hintArea, logoArea;
+    juce::Rectangle<int> sideArea, statusArea, pageTitleArea;   // V2 : barre latérale + titre de page · V2/V3 : barre d'état en bas
+    juce::TextButton kbToggle;   // V2 / V3 : afficher / cacher le clavier
+    bool kbShown = true;
+    void setKeyboardShown (bool on);
+    std::unique_ptr<synthui::FxStrip> sideFx;      // V3 : colonne qui défile à droite (effets rapides sur Son / Arpège / Synthé)
+    std::unique_ptr<SideTicker> sideTicker;        // V3 : cartes vivantes sur les autres pages
+    AboutPanel aboutPanel;                         // panneau du logo V : Variant, designed by, liens
+    LogoHotspot logoHot;
+    void showAbout (bool pin);
+    void updateSideStrip();
+    juce::Rectangle<int> layoutShellNew();   // V2 / V3 : place la barre latérale ou la barre du haut, renvoie la zone des pages
+    void paintShellNew (juce::Graphics& g);
     juce::String hintText;
     void updateHint();
     int currentTab = 0, lastRoot = -1;

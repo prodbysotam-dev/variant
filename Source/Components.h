@@ -136,7 +136,8 @@ struct CardOrder
     juce::Rectangle<int> handleOf (int id) const { const auto& h = handles[(size_t) id]; return ! h.isEmpty() ? h : rects[(size_t) id].withHeight (26); }
 
     // --- glisser une case par son titre (coordonnées du composant qui contient les cases)
-    int titleAt (juce::Point<int> p) const { for (int id = 0; id < n; ++id) if (! rects[(size_t) id].isEmpty() && handleOf (id).contains (p)) return id; return -1; }
+    int titleAt (juce::Point<int> p) const { if (ui::flat()) return -1;   // V3 : grille fixe, pas de cases à déplacer
+        for (int id = 0; id < n; ++id) if (! rects[(size_t) id].isEmpty() && handleOf (id).contains (p)) return id; return -1; }
     bool down (const juce::MouseEvent& e)
     {
         dragging = titleAt (e.getPosition());
@@ -185,6 +186,7 @@ struct CardOrder
     // repère de dépôt + poignée sur les titres
     void paintOverlay (juce::Graphics& g) const
     {
+        if (ui::flat()) return;
         for (int id = 0; id < n; ++id)
         {
             if (rects[(size_t) id].isEmpty()) continue;
@@ -280,18 +282,76 @@ struct PopupSafeCombo : public juce::ComboBox
     void mouseUp (const juce::MouseEvent& e) override { if (! e.mods.isPopupMenu()) juce::ComboBox::mouseUp (e); }
 };
 
+// Bouton d'enregistrement (V3) : sobre, plat comme les autres boutons — petit point rouge + « Rec » ;
+// pendant l'enregistrement, fond rouge + carré « Stop ». Même bouton partout dans le plugin.
+struct RecDot : public juce::TextButton
+{
+    using juce::TextButton::TextButton;
+    float pulse = 0.0f;
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        if (! ui::flat()) { juce::TextButton::paintButton (g, over, down); return; }
+        const auto red = juce::Colour (0xffe5484d);
+        auto r = getLocalBounds().toFloat().reduced (0.5f);
+        const float rr = juce::jmin (r.getHeight() * 0.5f, 5.0f);
+        const bool on = getToggleState();
+        g.setColour (on ? red.withAlpha (down ? 0.75f : 0.9f) : Palette::text.withAlpha (over ? 0.12f : 0.07f));
+        g.fillRoundedRectangle (r, rr);
+        auto txt = getButtonText().trimCharactersAtStart (juce::String::fromUTF8 ("●■ ")).trim();
+        const auto font = uiFont (14.5f, juce::Font::bold);
+        const float tw = (float) juce::GlyphArrangement::getStringWidthInt (font, txt);
+        auto inner = r.withSizeKeepingCentre (juce::jmin (r.getWidth() - 8.0f, tw + 20.0f), r.getHeight());
+        auto mark = inner.removeFromLeft (11.0f).withSizeKeepingCentre (10.0f, 10.0f);
+        inner.removeFromLeft (9.0f);
+        if (on) { g.setColour (juce::Colours::white); g.fillRoundedRectangle (mark.reduced (0.5f), 2.0f); }
+        else { g.setColour (red.withAlpha (0.75f + 0.25f * pulse)); g.fillEllipse (mark); }
+        g.setColour (on ? juce::Colours::white : Palette::text.withAlpha (isEnabled() ? 0.95f : 0.4f));
+        g.setFont (font);
+        g.drawText (txt, inner, juce::Justification::centredLeft, false);
+    }
+};
+
 //==============================================================================
 // Bouton rotatif + nom en dessous
 // Bouton rotatif : clic droit = menu façon FL (réinitialiser, taper une valeur)
 struct KnobSlider : public juce::Slider
 {
     std::function<void()> onRightClick;
+    std::function<void()> onDoubleClick;   // barres à remplir : double-clic = taper la valeur
+    void mouseDoubleClick (const juce::MouseEvent& e) override { if (onDoubleClick) onDoubleClick(); else juce::Slider::mouseDoubleClick (e); }
     void mouseDown (const juce::MouseEvent& e) override
     {
         if (e.mods.isPopupMenu() && onRightClick) { onRightClick(); return; }
         juce::Slider::mouseDown (e);
     }
 };
+
+// Réglages affichés en fader (façon table de mixage) plutôt qu'en potard : les moins utilisés d'abord,
+// puis de plus en plus selon le niveau d'interface. Les ID de couche (« L3Vol »…) sont reconnus par leur fin.
+namespace ui
+{
+    inline bool faderFor (const juce::String& id)
+    {
+        if (level < 3) return false;   // V3 : faders seulement sur les réglages secondaires (liste l1) et les dosages
+        juce::String key = id;
+        if (key.length() > 2 && key[0] == 'L' && juce::CharacterFunctions::isDigit (key[1]))   // paramètre d'une couche
+            key = "L*" + key.substring (juce::CharacterFunctions::isDigit (key[2]) ? 3 : 2);
+        if (key.contains ("_Mix") || key.endsWith ("Mix")) return true;   // dosage des effets : toujours en fader
+        // V3 : comme dans FL, tout reste en potard ; en fader seulement les dosages et la largeur / sortie finales
+        static const juce::StringArray l1 { "spcWidth", "spcOut" };
+        static const juce::StringArray l2 { "velocity", "gain", "tune", "varCount", "slideIn", "arpSwing", "arpOct",
+                                            "arpTranspose", "arpAccent", "arpProb", "arpRatchet", "inversion", "strum",
+                                            "humanize", "chordSpice", "sliceTune", "sliceSens", "sliceVel", "sliceTone",
+                                            "sliceAtk", "sliceRel", "L*Vol", "L*Pan", "L*Fine", "L*Delay", "L*Tune",
+                                            "L*LoopBpm", "L*SmpStart", "L*SmpLen" };
+        static const juce::StringArray l3 { "envDelay", "L*SLStart", "L*SLEnd", "layerHuman", "glideTime", "arpHuman",
+                                            "sliceCount", "varAmount" };
+        if (l1.contains (key)) return true;
+        juce::ignoreUnused (l2);
+        juce::ignoreUnused (l3);
+        return false;
+    }
+}
 
 class LabeledKnob : public juce::Component
 {
@@ -309,7 +369,9 @@ public:
         label.setFont (uiFont (13.0f));
         label.setColour (juce::Label::textColourId, Palette::text.withAlpha (0.8f));
         label.setInterceptsMouseClicks (false, false);
+        label.setMinimumHorizontalScale (0.65f);   // noms longs : rétrécis, jamais coupés
         addAndMakeVisible (label);
+        if (ui::faderFor (id)) makeFader();
 
         attachment = std::make_unique<APVTS::SliderAttachment> (state, id, slider);
         if (auto* p = state.getParameter (id))
@@ -344,10 +406,84 @@ public:
     void resized() override
     {
         auto r = getLocalBounds();
-        label.setBounds (r.removeFromBottom (20));
-        const int size = juce::jmin (r.getWidth(), r.getHeight(), 86);
+        if (hfill) { slider.setBounds (r.withSizeKeepingCentre (r.getWidth(), juce::jmin (r.getHeight(), 44))); return; }
+        label.setBounds (r.removeFromBottom (ui::flat() ? 22 : 20));
+        if (fader)
+        {
+            slider.setBounds (r.withSizeKeepingCentre (juce::jmin (r.getWidth(), 64), r.getHeight()));
+            return;
+        }
+        const int size = juce::jmin (r.getWidth(), r.getHeight(), ui::flat() ? 96 : 86);
         slider.setBounds (r.withSizeKeepingCentre (size, size));
     }
+
+    // grande barre horizontale : on la pousse à la souris, elle se remplit avec la valeur ; double-clic = on tape la valeur
+    void makeHFill()
+    {
+        hfill = true; fader = false;
+        slider.setSliderStyle (juce::Slider::LinearHorizontal);
+        slider.setSliderSnapsToMousePosition (false);   // on glisse depuis où on clique, sans saut
+        slider.getProperties().set ("hfill", true);
+        slider.getProperties().remove ("fader");
+        slider.getProperties().set ("hname", label.getText());
+        label.setVisible (false);
+        slider.onDoubleClick = [this] { typeValue(); };
+        resized();
+    }
+    // repasse en potard rond (réglage important qui était un fader)
+    void makeRotary()
+    {
+        fader = false; hfill = false;
+        slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        slider.getProperties().remove ("fader");
+        slider.getProperties().remove ("hfill");
+        label.setVisible (true);
+        slider.onDoubleClick = nullptr;
+        resized();
+    }
+    bool isHFill() const { return hfill; }
+
+    // petite case de saisie posée sur la barre : Entrée = valider, Échap / clic ailleurs = annuler
+    void typeValue()
+    {
+        typeIn = std::make_unique<juce::TextEditor>();
+        addAndMakeVisible (*typeIn);
+        typeIn->setBounds (slider.getBounds().reduced (4));
+        typeIn->setFont (uiFont (15.0f, juce::Font::bold));
+        typeIn->setJustification (juce::Justification::centred);
+        typeIn->setText (slider.getTextFromValue (slider.getValue()).retainCharacters ("0123456789.,-"), false);
+        typeIn->selectAll();
+        typeIn->onReturnKey = [this]
+        {
+            const auto txt = typeIn->getText().retainCharacters ("0123456789.,-").replaceCharacter (',', '.');
+            if (txt.isNotEmpty())
+            {
+                // valeur en % affichée : le paramètre peut aller de 0 à 1
+                double v = txt.getDoubleValue();
+                if (slider.getTextFromValue (slider.getValue()).contains ("%") && slider.getMaximum() <= 1.0001) v /= 100.0;
+                slider.setValue (v, juce::sendNotificationSync);
+            }
+            closeTypeIn();
+        };
+        typeIn->onEscapeKey = [this] { closeTypeIn(); };
+        typeIn->onFocusLost = [this] { closeTypeIn(); };
+        typeIn->grabKeyboardFocus();
+    }
+    void closeTypeIn()
+    {
+        juce::Component::SafePointer<LabeledKnob> self (this);
+        juce::MessageManager::callAsync ([self] { if (self != nullptr) self->typeIn.reset(); });
+    }
+
+    // fader vertical façon table de mixage (même paramètre, même clic droit / double-clic)
+    void makeFader()
+    {
+        fader = true;
+        slider.setSliderStyle (juce::Slider::LinearVertical);
+        slider.getProperties().set ("fader", true);
+        resized();
+    }
+    bool isFader() const { return fader; }
 
     void setEnabledLook (bool e) { slider.setEnabled (e); label.setAlpha (e ? 1.0f : 0.4f); }
     void setTextFunction (std::function<juce::String (double)> f) { slider.textFromValueFunction = std::move (f); slider.repaint(); }
@@ -356,7 +492,9 @@ public:
     juce::Label label;
 
 private:
+    bool fader = false, hfill = false;
     std::unique_ptr<APVTS::SliderAttachment> attachment;
+    std::unique_ptr<juce::TextEditor> typeIn;
 };
 
 //==============================================================================
@@ -588,6 +726,50 @@ public:
         const int cur = proc.arpeggiator.currentStep.load();
         const bool arpOn = proc.apvts.getRawParameterValue ("arpOn")->load() > 0.5f;
 
+        if (ui::flat())
+        {
+            // V3 : barres en relief (dégradé + reflet), accents (temps forts) qui brillent, pas joué qui s'illumine
+            pulse = arpOn ? pulse * 0.82f + (cur != lastCur ? 1.0f : 0.0f) : 0.0f;
+            lastCur = cur;
+            for (int i = 0; i < 16; ++i)
+            {
+                auto cell = cellBounds (i);
+                const float level = proc.apvts.getRawParameterValue ("step" + juce::String (i + 1))->load();
+                const bool active = i < numSteps, strong = i % 4 == 0, playing = arpOn && i == cur;
+                const auto accent = strong ? Palette::pink : Palette::lavender;
+                // case creusée, plus claire tous les 4 pas (on lit les temps)
+                g.setGradientFill (juce::ColourGradient (Palette::text.withAlpha (strong ? 0.08f : 0.05f), 0.0f, cell.getY(),
+                                                         Palette::text.withAlpha (0.015f), 0.0f, cell.getBottom(), false));
+                g.fillRoundedRectangle (cell, 7.0f);
+                if (! active) { g.setColour (Palette::bg.withAlpha (0.5f)); g.fillRoundedRectangle (cell, 7.0f); }
+                if (level > 0.0f)
+                {
+                    auto bar = cell.reduced (4.0f);
+                    bar = bar.removeFromBottom (juce::jmax (6.0f, bar.getHeight() * level));
+                    if (playing)   // halo du pas joué
+                    {
+                        g.setColour (accent.withAlpha (0.25f + 0.35f * pulse));
+                        g.fillRoundedRectangle (bar.expanded (4.0f), 8.0f);
+                    }
+                    g.setGradientFill (juce::ColourGradient (accent.brighter (playing ? 0.5f : 0.15f).withAlpha (active ? 1.0f : 0.3f), 0.0f, bar.getY(),
+                                                             accent.darker (0.35f).withAlpha (active ? 0.95f : 0.25f), 0.0f, bar.getBottom(), false));
+                    g.fillRoundedRectangle (bar, 5.0f);
+                    g.setColour (juce::Colours::white.withAlpha (active ? 0.28f : 0.08f));   // reflet en haut de la barre
+                    g.fillRoundedRectangle (bar.withHeight (juce::jmin (5.0f, bar.getHeight() * 0.3f)).reduced (3.0f, 1.0f), 2.0f);
+                    if (strong && active)   // petite étoile sur les accents
+                    {
+                        juce::Path st; st.addStar ({ bar.getCentreX(), bar.getY() + 12.0f }, 4, 2.0f, 5.0f, 0.0f);
+                        g.setColour (juce::Colours::white.withAlpha (0.7f)); g.fillPath (st);
+                    }
+                }
+                if (playing) { g.setColour (Palette::text.withAlpha (0.9f)); g.drawRoundedRectangle (cell.reduced (0.5f), 7.0f, 2.0f); }
+                g.setColour (playing ? Palette::text : Palette::text.withAlpha (active ? (strong ? 0.85f : 0.55f) : 0.25f));
+                g.setFont (uiFont (14.0f, strong ? juce::Font::bold : juce::Font::plain));
+                g.drawText (juce::String (i + 1), cell.withY (cell.getBottom() + 2.0f).withHeight (16.0f), juce::Justification::centred);
+            }
+            return;
+        }
+
         for (int i = 0; i < 16; ++i)
         {
             auto cell = cellBounds (i);
@@ -635,7 +817,7 @@ private:
     {
         const float gap = 5.0f;
         const float w = (getWidth() - gap * 15.0f) / 16.0f;
-        return { i * (w + gap), 0.0f, w, (float) getHeight() - 16.0f };
+        return { i * (w + gap), 0.0f, w, (float) getHeight() - (ui::flat() ? 20.0f : 16.0f) };
     }
 
     int indexAt (float x) const
@@ -659,6 +841,8 @@ private:
     }
 
     VariantProcessor& proc;
+    float pulse = 0.0f;   // V3 : éclat du pas joué
+    int lastCur = -1;
 };
 
 //==============================================================================

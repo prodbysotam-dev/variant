@@ -6,6 +6,7 @@ class BuddyBubble : public juce::Component
 {
 public:
     BuddyBubble() { setInterceptsMouseClicks (false, false); }
+    bool tailLeft = false;
 
     void setText (const juce::String& title, const juce::String& body)
     {
@@ -25,11 +26,21 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto b = getLocalBounds().toFloat().reduced (1.5f);
-        b.removeFromBottom (10.0f);
         juce::Path p;
-        p.addRoundedRectangle (b, 14.0f);
-        juce::Path tail;   // pointe vers le bonhomme (en bas à droite)
-        tail.addTriangle (b.getRight() - 46.0f, b.getBottom() - 1.0f, b.getRight() - 22.0f, b.getBottom() - 1.0f, b.getRight() - 18.0f, b.getBottom() + 10.0f);
+        juce::Path tail;
+        if (tailLeft)   // Kick à gauche (barre latérale) : la bulle part vers la droite, pointe en bas à gauche
+        {
+            b.removeFromLeft (10.0f);
+            p.addRoundedRectangle (b, 14.0f);
+            tail.addTriangle (b.getX() + 1.0f, b.getBottom() - 42.0f, b.getX() + 1.0f, b.getBottom() - 20.0f, b.getX() - 10.0f, b.getBottom() - 12.0f);
+        }
+        else
+        {
+            b.removeFromBottom (10.0f);
+            p.addRoundedRectangle (b, 14.0f);
+            // pointe vers le bonhomme (en bas à droite)
+            tail.addTriangle (b.getRight() - 46.0f, b.getBottom() - 1.0f, b.getRight() - 22.0f, b.getBottom() - 1.0f, b.getRight() - 18.0f, b.getBottom() + 10.0f);
+        }
         p.addPath (tail);
 
         g.setColour (juce::Colours::black.withAlpha (Palette::light ? 0.10f : 0.35f));

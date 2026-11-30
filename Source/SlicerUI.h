@@ -548,6 +548,29 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
+// touche du clavier d'ordinateur qui joue le chop i (même ordre que l'éditeur : rangée du haut, du milieu, du bas, puis les chiffres),
+// lue dans la disposition du clavier de la personne (AZERTY, QWERTY, QWERTZ…)
+#if JUCE_WINDOWS
+extern "C" __declspec(dllimport) unsigned int __stdcall MapVirtualKeyW (unsigned int uCode, unsigned int uMapType);
+#endif
+inline juce::String chopKeyLabel (int i)
+{
+   #if JUCE_WINDOWS
+    static const unsigned scans[] = { 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B,
+                                      0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2B,
+                                      0x56, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35,
+                                      0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D };
+    if (! juce::isPositiveAndBelow (i, (int) (sizeof (scans) / sizeof (scans[0])))) return {};
+    const unsigned vk = MapVirtualKeyW (scans[(size_t) i], 3 /* MAPVK_VSC_TO_VK_EX */);
+    const unsigned ch = MapVirtualKeyW (vk, 2 /* MAPVK_VK_TO_CHAR */) & 0x7fffffffu;   // bit haut = touche morte (^ ¨)
+    if (ch < 32) return {};
+    return juce::String::charToString ((juce::juce_wchar) ch).toUpperCase();
+   #else
+    static const char* keys = "QWERTYUIOP[]ASDFGHJKL;'\`ZXCVBNM,./1234567890-=";
+    return juce::isPositiveAndBelow (i, 47) ? juce::String::charToString ((juce::juce_wchar) keys[i]) : juce::String();
+   #endif
+}
+
 class SlicePad : public juce::Component
 {
 public:
@@ -565,11 +588,10 @@ public:
         g.setColour (valid ? c.withAlpha (0.8f) : Palette::line);
         g.drawRoundedRectangle (r, 8.0f, 1.0f);
         g.setColour (valid ? Palette::text : Palette::dim.withAlpha (0.5f));
-        g.setFont (uiFont (15.0f, juce::Font::bold));
-        g.drawText (juce::String (index + 1), r.reduced (8.0f, 2.0f), juce::Justification::centredLeft);
-        g.setFont (uiFont (11.5f));
-        g.setColour (Palette::dim);
-        g.drawText (slicer::noteLabel (index), r.reduced (8.0f, 2.0f), juce::Justification::centredRight);
+        // la touche du clavier qui joue ce chop (le numéro seulement au-delà des touches disponibles)
+        const auto key = chopKeyLabel (index);
+        g.setFont (uiFont (key.isNotEmpty() ? 18.0f : 15.0f, juce::Font::bold));
+        g.drawText (key.isNotEmpty() ? key : juce::String (index + 1), r.reduced (10.0f, 2.0f), juce::Justification::centredLeft);
         // réglages propres à ce chop (clic droit), en petit en bas du pad
         const auto sum = proc.chopSettings.summary (index);
         if (valid && sum.isNotEmpty())
@@ -735,6 +757,9 @@ public:
         nudgeR.onClick = [this] { view.nudgeSelected (juce::ModifierKeys::currentModifiers.isShiftDown() ? 10.0 : 1.0); };
 
         load.onClick = [this] { view.browse(); };
+        addAndMakeVisible (removeSample);
+        removeSample.setTooltip (fr ("Retire le sample du Sampler (les pads redeviennent vides)"));
+        removeSample.onClick = [this] { proc.clearSliceSample(); refreshButtons(); repaint(); for (auto* p : pads) p->repaint(); view.repaint(); };
         detachPads.setTooltip (fr ("Ouvre les pads du slicer dans une petite fenêtre à placer où tu veux"));
         detachPads.onClick = [this] { if (onDetachPads) onDetachPads(); };
         for (int i = 0; i < maxLayers; ++i) layerBox.addItem (fr ("Couche ") + juce::String (i + 1), i + 1);
@@ -781,6 +806,7 @@ public:
         // BPM du sample : modifiable (clic, tape le tempo, Entrée). Vide ou « auto » = tempo du nom du fichier ou de l'analyse
         addAndMakeVisible (bpmLabel);
         bpmLabel.setEditable (true, true, false);
+        bpmLabel.setMouseCursor (juce::MouseCursor::IBeamCursor);
         bpmLabel.setJustificationType (juce::Justification::centred);
         bpmLabel.setColour (juce::Label::backgroundColourId, Palette::panel2.withAlpha (0.8f));
         bpmLabel.setColour (juce::Label::outlineColourId, Palette::peach.withAlpha (0.6f));
@@ -815,6 +841,7 @@ public:
 
     void refreshButtons()
     {
+        removeSample.setEnabled (proc.getSliceCount() > 0);
         kbButton.setToggleState (proc.kbMode == 3, juce::dontSendNotification);
         kbButton.setButtonText (proc.kbMode == 3 ? fr ("Clavier : ON") : fr ("Jouer au clavier"));
         if (proc.kbMode == 3 && ! hasFocusSomewhere())
@@ -826,6 +853,7 @@ public:
     void tick()
     {
         view.tick();
+        if (removeSample.isEnabled() != (proc.getSliceCount() > 0)) removeSample.setEnabled (proc.getSliceCount() > 0);
         if (proc.isTapChopping() != tapWas) refreshTap();
         {
             const int sm = (int) proc.getParam ("sliceMode");
@@ -866,12 +894,12 @@ public:
         g.drawText (fr ("SON DES CHOPS"), sl.removeFromTop (20), juce::Justification::centredLeft);
         g.setColour (Palette::dim);
         g.setFont (uiFont (11.5f));
-        g.drawFittedText (fr ("Clic droit sur un pad : volume, hauteur, pan, à l'envers pour ce chop seulement."), sl, juce::Justification::topLeft, 2, 1.0f);
+        if (ui::level < 2) g.drawFittedText (fr ("Clic droit sur un pad : volume, hauteur, pan, à l'envers pour ce chop seulement."), sl, juce::Justification::topLeft, 2, 1.0f);
 
         drawCard (g, recCard, fr ("JOUER & ENREGISTRER LES CHOPS"), Palette::pink);
         g.setColour (Palette::dim);
         g.setFont (uiFont (12.0f));
-        g.drawFittedText (fr ("Slicer activé : dans le piano roll de FL, la note la plus basse (C0, réglable dans « 1er chop ») joue la tranche 1, la suivante la tranche 2… aussi au clavier "
+        if (ui::level < 2) g.drawFittedText (fr ("Slicer activé : dans le piano roll de FL, la note la plus basse (C0, réglable dans « 1er chop ») joue la tranche 1, la suivante la tranche 2… aussi au clavier "
                               "ou avec l'arpège (source « Tranches du slicer »). Repères modifiés à la main : gardés jusqu'à ce que tu changes le réglage de découpe."),
                           hint, juce::Justification::topLeft, 3, 1.0f);
     }
@@ -880,26 +908,29 @@ public:
     {
         auto r = getLocalBounds().reduced (16, 10);
         auto title = r.removeFromTop (22);
-        title.removeFromRight (60);   // place des flèches ▲ ▼ de la page
-        on.setBounds (title.removeFromRight (190).withSizeKeepingCentre (190, 22).translated (0, 2));
+        if (! ui::flat()) title.removeFromRight (60);   // place des flèches ▲ ▼ de la page
+        if (ui::flat()) on.setBounds (title.removeFromRight (210).withSizeKeepingCentre (210, 32).translated (0, 2));   // grande tuile bien visible
+        else on.setBounds (title.removeFromRight (190).withSizeKeepingCentre (190, 22).translated (0, 2));
         detachPads.setBounds (title.removeFromRight (40).withSizeKeepingCentre (32, 24).translated (0, 2));
         r.removeFromTop (8);
 
         auto row1 = r.removeFromTop (34);
-        load.setBounds (row1.removeFromLeft (140)); row1.removeFromLeft (8);
-        layerBox.setBounds (row1.removeFromLeft (100)); row1.removeFromLeft (4);
-        fromLayer.setBounds (row1.removeFromLeft (96));
-        row1.removeFromLeft (8);
-        myChops.setBounds (row1.removeFromLeft (104)); row1.removeFromLeft (6);
+        load.setBounds (row1.removeFromLeft (124)); row1.removeFromLeft (4);
+        removeSample.setBounds (row1.removeFromLeft (76)); removeSample.setEnabled (proc.getSliceCount() > 0); row1.removeFromLeft (8);
+        layerBox.setBounds (row1.removeFromLeft (96)); row1.removeFromLeft (4);
+        fromLayer.setBounds (row1.removeFromLeft (84));
+        row1.removeFromLeft (6);
+        myChops.setBounds (row1.removeFromLeft (96)); row1.removeFromLeft (6);
         {
-            auto tb = row1.removeFromLeft (160);
+            auto tb = row1.removeFromLeft (148);
             if (proc.isTapChopping()) { tapStop.setBounds (tb.removeFromRight (58)); tb.removeFromRight (4); }
             tapBtn.setBounds (tb);
         }
-        toArp.setBounds (row1.removeFromRight (170));
+        row1.removeFromLeft (6);
+        toArp.setBounds (row1);
         r.removeFromTop (6);
-        infoArea = r.removeFromTop (20);
-        bpmLabel.setBounds (infoArea.removeFromRight (130).withTrimmedBottom (-2));
+        infoArea = r.removeFromTop (ui::flat() ? 32 : 20);
+        bpmLabel.setBounds (ui::flat() ? infoArea.removeFromRight (170).reduced (0, 1) : infoArea.removeFromRight (130).withTrimmedBottom (-2));
         infoArea.removeFromRight (8);
         r.removeFromTop (4);
 
@@ -921,8 +952,19 @@ public:
         r.removeFromTop (8);
 
         auto row3 = r.removeFromTop (112);
-        auto left = row3.removeFromLeft (370);
+        auto left = row3.removeFromLeft (ui::flat() ? 400 : 370);
         mode.setBounds (left.removeFromTop (32));
+        if (ui::flat())
+        {
+            // V3 : les options en grandes tuiles (2 x 2) au lieu de petits interrupteurs perdus
+            left.removeFromTop (6);
+            auto a = left.removeFromTop (34), b = left.withTrimmedTop (6).removeFromTop (34);
+            const int hw = (a.getWidth() - 6) / 2;
+            gate.setBounds (a.removeFromLeft (hw)); a.removeFromLeft (6); sync.setBounds (a);
+            stretchT.setBounds (b.removeFromLeft (hw)); b.removeFromLeft (6); choke.setBounds (b);
+        }
+        else
+        {
         left.removeFromTop (10);
         auto tg = left.removeFromTop (26);
         gate.setBounds (tg.removeFromLeft (172));
@@ -930,10 +972,11 @@ public:
         stretchT.setBounds (tg);
         left.removeFromTop (4);
         choke.setBounds (left.removeFromTop (24).removeFromLeft (220));
+        }
         row3.removeFromLeft (12);
         shuffle.setBounds (row3.removeFromRight (130).withSizeKeepingCentre (130, 32));
         row3.removeFromRight (8);
-        const int kw = juce::jmin (90, row3.getWidth() / 4);
+        const int kw = juce::jmin (ui::flat() ? 110 : 90, row3.getWidth() / 4);
         for (auto* k : { &count, &sens, &tune, &cents }) k->setBounds (row3.removeFromLeft (kw));
         r.removeFromTop (8);
 
@@ -941,11 +984,12 @@ public:
         soundRow = r.removeFromTop (102);
         {
             auto sr = soundRow;
-            auto lab = sr.removeFromLeft (370);
-            chopLevel.setBounds (lab.withTrimmedTop (50).removeFromTop (26).removeFromLeft (220));
-            soundLabel = lab.removeFromTop (46);
+            auto lab = sr.removeFromLeft (ui::flat() ? 400 : 370);
+            if (ui::flat()) chopLevel.setBounds (lab.withTrimmedTop (44).removeFromTop (36).removeFromLeft ((lab.getWidth() - 6) / 2));
+            else chopLevel.setBounds (lab.withTrimmedTop (50).removeFromTop (26).removeFromLeft (220));
+            soundLabel = lab.removeFromTop (ui::flat() ? 40 : 46);
             sr.removeFromLeft (12);
-            const int kw2 = juce::jmin (90, sr.getWidth() / 4);
+            const int kw2 = juce::jmin (ui::flat() ? 110 : 90, sr.getWidth() / 4);
             for (auto* k : { &chopAtk, &chopRel, &chopVel, &chopTone }) k->setBounds (sr.removeFromLeft (kw2));
         }
         r.removeFromTop (8);
@@ -986,7 +1030,26 @@ private:
         const auto t = b > 0.0 ? juce::String (b, b == std::round (b) ? 0 : 1) + " BPM" + src : fr ("BPM ?");
         if (bpmLabel.getText() != t) bpmLabel.setText (t, juce::dontSendNotification);
     }
-    juce::Label bpmLabel;
+    // champ de tempo : forme arrondie comme les autres boutons (curseur texte au survol = on peut taper dedans)
+    struct BpmField : public juce::Label
+    {
+        void paint (juce::Graphics& g) override
+        {
+            if (isBeingEdited()) return;
+            auto r = getLocalBounds().toFloat().reduced (1.0f);
+            const bool over = isMouseOver();
+            g.setColour (Palette::peach.withAlpha (over ? 0.22f : 0.12f));
+            g.fillRoundedRectangle (r, 8.0f);
+            g.setColour (Palette::peach.withAlpha (over ? 0.9f : 0.55f));
+            g.drawRoundedRectangle (r, 8.0f, 1.3f);
+            g.setColour (Palette::text);
+            g.setFont (uiFont (15.0f, juce::Font::bold));
+            g.drawFittedText (getText(), r.reduced (6.0f, 0.0f).toNearestInt(), juce::Justification::centred, 1, 0.7f);
+        }
+        void mouseEnter (const juce::MouseEvent& e) override { repaint(); juce::Label::mouseEnter (e); }
+        void mouseExit (const juce::MouseEvent& e) override { repaint(); juce::Label::mouseExit (e); }
+    };
+    BpmField bpmLabel;
 
     juce::String infoText() const
     {
@@ -1016,8 +1079,10 @@ private:
                      fr ("Activé : toutes les notes (clavier, FL, arpège, guide) jouent les tranches au lieu des couches") };
     juce::TextButton load { fr ("Charger un sample") }, fromLayer { fr ("Découper") },
                      toArp { fr ("Arpéger les tranches") }, shuffle { fr ("Autre motif") },
-                     kbButton { fr ("Jouer au clavier") }, recButton { fr ("● Rec") }, playPat { fr ("Écouter") },
+                     kbButton { fr ("Jouer au clavier") }, playPat { fr ("Écouter") },
                      toLayer { fr ("Dans une couche") }, toGuide { fr ("Vers le piano roll") }, clearPat { fr ("Effacer") };
+    RecDot recButton { fr ("● Rec") };
+    juce::TextButton removeSample { fr ("Retirer") };
     juce::ComboBox layerBox;
     SegmentedChoice mode { proc.apvts, "sliceMode", { fr ("Transitoires"), fr ("Grille"), fr ("Au tempo") }, Palette::peach };
     ParamToggle gate { proc.apvts, "sliceGate", fr ("Couper au relâchement"), Palette::peach,

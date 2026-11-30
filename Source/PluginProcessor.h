@@ -320,6 +320,19 @@ public:
     std::vector<gen::Note> harmonySrc, harmonyOut;   // notes de départ / résultat de « Accords autour de mes notes »
 
     std::atomic<float> outLevel { 0.0f }, bassLevel { 0.0f };
+    std::atomic<float> bpmOverride { 0.0f };   // 0 = suit le tempo de FL, sinon tempo propre à Variant
+    // notes reçues du logiciel hôte, pour la fenêtre « En direct » (lues par l interface, écrites par l audio)
+    struct LiveEv { double t = -1.0; juce::uint8 note = 0, vel = 0; bool on = false; };
+    static constexpr int liveN = 1024;
+    std::array<LiveEv, liveN> liveBuf {};
+    std::atomic<int> liveWrite { 0 };
+    std::atomic<double> liveNow { 0.0 };
+    double liveClock = 0.0;
+    // derniers échantillons de la sortie (mono) pour l analyseur de fréquences de l interface
+    static constexpr int scopeSize = 4096;
+    std::array<float, scopeSize> scopeBuf {};
+    std::atomic<int> scopeWrite { 0 };
+    void copyScope (float* dest, int num) const { int w = scopeWrite.load(); for (int i = num - 1; i >= 0; --i) { w = (w + scopeSize - 1) % scopeSize; dest[i] = scopeBuf[(size_t) w]; } }
     float bassLp = 0.0f;
 
     // annuler / rétablir
@@ -334,6 +347,7 @@ public:
     void sliceHistoryMark();     // à appeler avant de modifier les repères
     void sliceHistoryCommit();   // après : ajoute une étape si quelque chose a changé
     void clearSlicePattern();
+    void clearSliceSample();
     void setSlicePattern (std::vector<gen::Note> p, double len);
 
     // Outils d'analyse
@@ -601,6 +615,8 @@ public:
         VariantProcessor& p;
     };
     BridgeTimer bridgeTimer { *this };
+    juce::AudioBuffer<float> sliceOut;   // chops du Sampler, ajoutés après les effets
+    bool sliceDryPending = false;
     static float guessLoopBpm (const juce::String& fileName, double seconds);
 private:
     double currentSampleRate = 44100.0;

@@ -108,14 +108,14 @@ struct CardMover
     // -1 = monter, +1 = descendre, 0 = rien
     static int hit (juce::Rectangle<int> card, juce::Point<int> p)
     {
-        if (card.isEmpty()) return 0;
+        if (card.isEmpty() || ui::level >= 3) return 0;   // version ultra : plus de petites flèches sur les cartes
         if (arrow (card, true).contains (p)) return -1;
         if (arrow (card, false).contains (p)) return 1;
         return 0;
     }
     static void paint (juce::Graphics& g, juce::Rectangle<int> card)
     {
-        if (card.isEmpty()) return;
+        if (card.isEmpty() || ui::level >= 3) return;
         for (int up = 0; up < 2; ++up)
         {
             const auto a = arrow (card, up == 1).toFloat();
@@ -140,6 +140,7 @@ public:
         const auto a = CardMover::arrow (card, true), b = CardMover::arrow (card, false);
         setBounds (a.getUnion (b));
         toFront (false);
+        setVisible (ui::level < 3);
     }
     void paint (juce::Graphics& g) override
     {
@@ -181,6 +182,36 @@ public:
         const auto accent = cols[layer % 4];
 
         auto r = getLocalBounds().toFloat().reduced (1.0f);
+        if (compact())
+        {
+            // V3 : onglet de couche sur une ligne (on / numéro + nom / volume / solo), l'actif souligné de sa couleur
+            g.setColour (sel ? accent.withAlpha (0.14f) : (over || dropping ? Palette::text.withAlpha (0.06f) : Palette::panel));
+            g.fillRoundedRectangle (r, 6.0f);
+            if (sel || dropping) { g.setColour (accent); g.fillRoundedRectangle (r.getX() + 6.0f, r.getBottom() - 2.5f, r.getWidth() - 12.0f, 2.5f, 1.2f); }
+            const auto pw = powerRect();
+            g.setColour (on && loaded ? accent : Palette::text.withAlpha (0.12f));
+            g.fillEllipse (pw);
+            {
+                juce::Path icon;
+                const auto c = pw.getCentre();
+                const float rad = pw.getWidth() * 0.26f;
+                icon.addCentredArc (c.x, c.y, rad, rad, 0.0f, 0.75f, juce::MathConstants<float>::twoPi - 0.75f, true);
+                icon.startNewSubPath (c.x, c.y - rad - 1.5f);
+                icon.lineTo (c.x, c.y - rad * 0.2f);
+                g.setColour (on && loaded ? (Palette::light ? juce::Colours::white : Palette::bg) : Palette::dim);
+                g.strokePath (icon, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+            drawVolume (g, accent, on && loaded);
+            auto txt = juce::Rectangle<float> (pw.getRight() + 8.0f, 3.0f, (float) getWidth() - pw.getRight() - 40.0f, 18.0f);
+            g.setColour (Palette::text.withAlpha (sel ? 1.0f : 0.85f));
+            g.setFont (uiFont (13.0f, juce::Font::bold));
+            const juce::String num (layer + 1);
+            g.drawText (num, txt.removeFromLeft (12.0f), juce::Justification::centredLeft);
+            g.setColour (loaded ? Palette::text.withAlpha (0.85f) : Palette::dim);
+            g.setFont (uiFont (13.0f));
+            g.drawText (loaded ? file.getFileNameWithoutExtension() : fr ("Glisse un son ici"), txt, juce::Justification::centredLeft, true);
+            return;
+        }
         if (sel || over || dropping)
         {
             g.setColour (accent.withAlpha (dropping ? 0.35f : 0.18f));
@@ -303,9 +334,10 @@ public:
     }
 
 private:
-    juce::Rectangle<float> powerRect() const { return { 10.0f, 33.0f - 15.0f, 30.0f, 30.0f }; }
-    juce::Rectangle<float> volRect() const  { return { 12.0f, (float) getHeight() - 15.0f, (float) getWidth() - 92.0f, 8.0f }; }
-    juce::Rectangle<float> soloRect() const { return { (float) getWidth() - 34.0f, (float) getHeight() - 20.0f, 24.0f, 17.0f }; }
+    bool compact() const { return getHeight() < 50; }   // V3 : couche sur une ligne
+    juce::Rectangle<float> powerRect() const { return compact() ? juce::Rectangle<float> (6.0f, (float) getHeight() * 0.5f - 11.0f, 22.0f, 22.0f) : juce::Rectangle<float> (10.0f, 33.0f - 15.0f, 30.0f, 30.0f); }
+    juce::Rectangle<float> volRect() const  { return compact() ? juce::Rectangle<float> (36.0f, (float) getHeight() - 13.0f, (float) getWidth() - 72.0f, 5.0f) : juce::Rectangle<float> (12.0f, (float) getHeight() - 15.0f, (float) getWidth() - 92.0f, 8.0f); }
+    juce::Rectangle<float> soloRect() const { return compact() ? juce::Rectangle<float> ((float) getWidth() - 28.0f, (float) getHeight() * 0.5f - 9.0f, 22.0f, 18.0f) : juce::Rectangle<float> ((float) getWidth() - 34.0f, (float) getHeight() - 20.0f, 24.0f, 17.0f); }
     juce::RangedAudioParameter* volParam() const { return proc.apvts.getParameter (VariantProcessor::layerId ("L", layer) + "Vol"); }
     inline static int soloed = -1;                     // couche jouée seule (les autres coupées)
     inline static std::array<float, maxLayers> soloSaved {};   // états on/off avant le solo
@@ -321,7 +353,7 @@ private:
         const float zx = vr.getX() + vr.getWidth() * 0.75f;   // repère 0 dB
         g.setColour (Palette::text.withAlpha (0.5f)); g.fillRect (zx - 0.5f, vr.getY() - 2.0f, 1.0f, vr.getHeight() + 4.0f);
         g.setColour (Palette::text.withAlpha (volDrag || overVol ? 1.0f : 0.7f)); g.setFont (uiFont (11.0f, juce::Font::bold));
-        g.drawText ((db > 0.05f ? "+" : "") + juce::String (db, 1) + " dB", juce::Rectangle<float> (vr.getRight() + 4.0f, vr.getY() - 4.0f, 52.0f, 16.0f), juce::Justification::centredLeft);
+        if (! compact()) g.drawText ((db > 0.05f ? "+" : "") + juce::String (db, 1) + " dB", juce::Rectangle<float> (vr.getRight() + 4.0f, vr.getY() - 4.0f, 52.0f, 16.0f), juce::Justification::centredLeft);
         const auto sr2 = soloRect();
         const bool solo = soloed == layer;
         g.setColour (solo ? Palette::peach : Palette::panel2); g.fillRoundedRectangle (sr2, 4.0f);
@@ -381,7 +413,7 @@ public:
 
         clear.setButtonText (fr ("Retirer"));
         clear.onClick = [this] { proc.clearLayer (layer); };
-        detach::makeButton (detachBtn, [this] { if (auto& f = detach::open()) { auto* pp = &proc; const int l2 = layer; f ([pp, l2] { return std::make_unique<LayerControls> (*pp, l2); }, fr ("Couche ") + juce::String (layer + 1), 860, 150); } });
+        detach::makeButton (detachBtn, [this] { if (auto& f = detach::open()) { auto* pp = &proc; const int l2 = layer; f ([pp, l2] { return std::make_unique<LayerControls> (*pp, l2); }, fr ("Couche ") + juce::String (layer + 1), 860, ui::flat() ? 210 : 150); } });
         addChildComponent (sf2Box);
         sf2Box.setTooltip (fr ("Preset de la SoundFont (comme le Fruity SoundFont Player) : change d'instrument ici"));
         sf2Box.onChange = [this]
@@ -403,6 +435,65 @@ public:
 
     void resized() override
     {
+        if (ui::flat())
+        {
+            // V3 : titre + note racine + retirer, puis 5 grandes cases, puis 6 gros potards (boucle et fondu : dans la carte Sample)
+            auto r = getLocalBounds().reduced (14, 8);
+            auto top = r.removeFromTop (30);
+            top.removeFromLeft (110);
+            detachBtn.setBounds (top.removeFromRight (30).withSizeKeepingCentre (28, 26));
+            top.removeFromRight (6);
+            clear.setBounds (top.removeFromRight (100).withSizeKeepingCentre (100, 28));
+            top.removeFromRight (12);
+            sf2Area = top.removeFromRight (juce::jmin (260, top.getWidth()));
+            const bool isSf2 = proc.sf2Preset[(size_t) layer] >= 0;
+            sf2Box.setBounds (sf2Area.withSizeKeepingCentre (juce::jmin (240, sf2Area.getWidth()), 28));
+            rootSlider.setBounds (sf2Area.removeFromRight (110).withSizeKeepingCentre (110, 28));
+            rootLabel.setBounds (sf2Area);
+            rootLabel.setFont (uiFont (14.0f));
+            sf2Box.setVisible (isSf2); rootSlider.setVisible (! isSf2); rootLabel.setVisible (! isSf2);
+            susLoop.setVisible (false); loopXf.setVisible (false);
+            r.removeFromTop (8);
+            auto tiles = r.removeFromTop (36);
+            const int tw = (tiles.getWidth() - 4 * 8) / 5;
+            for (auto* t : { &on, &link, &loop, &stretch, &arpChord }) { t->setBounds (tiles.removeFromLeft (tw)); tiles.removeFromLeft (8); }
+            r.removeFromTop (8);
+            const int w = r.getWidth() / 6;
+            for (juce::Component* k : { (juce::Component*) &vol, (juce::Component*) &pan, (juce::Component*) &tune, (juce::Component*) &fine,
+                                        (juce::Component*) &delay, (juce::Component*) &loopBpm })
+                k->setBounds (r.removeFromLeft (w));
+            return;
+        }
+        if (ui::level >= 2 && getWidth() < 760)
+        {
+            // carte étroite (V3, 2 colonnes) : interrupteurs sur une ligne, note racine / retirer sur une 2e, puis les potards
+            auto r = getLocalBounds().reduced (12, 8);
+            auto top = r.removeFromTop (20);
+            top.removeFromLeft (juce::jmin (90, top.getWidth() / 5));
+            const int tw = top.getWidth() / 4;
+            on.setBounds (top.removeFromLeft (tw)); link.setBounds (top.removeFromLeft (tw)); loop.setBounds (top.removeFromLeft (tw)); stretch.setBounds (top);
+            r.removeFromTop (6);
+            auto row = r.removeFromTop (24);
+            detachBtn.setBounds (row.removeFromRight (28).withSizeKeepingCentre (26, 22));
+            row.removeFromRight (6);
+            clear.setBounds (row.removeFromRight (88));
+            row.removeFromRight (8);
+            auto lc = row.removeFromRight (juce::jmin (230, row.getWidth() / 2));
+            susLoop.setBounds (lc.removeFromLeft (lc.getWidth() / 2)); arpChord.setBounds (lc);
+            sf2Area = row;
+            const bool isSf2 = proc.sf2Preset[(size_t) layer] >= 0;
+            sf2Box.setBounds (sf2Area.withSizeKeepingCentre (juce::jmin (190, sf2Area.getWidth()), 24).withX (sf2Area.getX()));
+            rootLabel.setBounds (sf2Area.removeFromLeft (juce::jmin (84, sf2Area.getWidth() / 2)));
+            rootLabel.setJustificationType (juce::Justification::centredLeft);
+            { const int rw = juce::jmin (100, sf2Area.getWidth()); rootSlider.setBounds (sf2Area.removeFromLeft (rw).withSizeKeepingCentre (rw, 24)); }
+            sf2Box.setVisible (isSf2); rootSlider.setVisible (! isSf2); rootLabel.setVisible (! isSf2);
+            r.removeFromTop (6);
+            const int w = r.getWidth() / 7;
+            for (juce::Component* k : { (juce::Component*) &vol, (juce::Component*) &pan, (juce::Component*) &tune, (juce::Component*) &fine,
+                                        (juce::Component*) &delay, (juce::Component*) &loopBpm, (juce::Component*) &loopXf })
+                k->setBounds (r.removeFromLeft (w));
+            return;
+        }
         auto r = getLocalBounds().reduced (14, 10);
         auto top = r.removeFromTop (22);
         top.removeFromLeft (80);
@@ -561,17 +652,34 @@ public:
         g.setColour (dropping ? Palette::lavender.withAlpha (0.18f) : Palette::panel2.withAlpha (h().isLoaded() ? 0.6f : 0.25f));
         g.fillRoundedRectangle (r, 8.0f);
         g.setColour (Palette::lavender.withAlpha (h().isLoaded() ? 0.9f : 0.4f));
-        g.setFont (uiFont (11.0f, juce::Font::bold));
-        g.drawText (juce::String (slot + 1), getLocalBounds().removeFromLeft (20), juce::Justification::centred);
+        g.setFont (uiFont (ui::flat() ? 15.0f : 11.0f, juce::Font::bold));
+        g.drawText (juce::String (slot + 1), getLocalBounds().removeFromLeft (ui::flat() ? 28 : 20), juce::Justification::centred);
         if (status.isNotEmpty())
         {
-            g.setColour (status.startsWith ("!") ? Palette::pink : Palette::dim); g.setFont (uiFont (12.0f));
+            g.setColour (status.startsWith ("!") ? Palette::pink : Palette::dim); g.setFont (uiFont (ui::flat() ? 14.0f : 12.0f));
             g.drawFittedText (status.trimCharactersAtStart ("!"), statusArea, juce::Justification::centredLeft, 1);
         }
     }
 
     void resized() override
     {
+        if (ui::flat())
+        {
+            // V3 : ligne haute et lisible ; ligne libre = un grand bouton « Ouvrir un plugin »
+            auto r = getLocalBounds().reduced (6, 6);
+            r.removeFromLeft (22);
+            const bool loaded = h().isLoaded();
+            pick.setColour (juce::TextButton::buttonColourId, Palette::lavender.withAlpha (loaded ? 0.25f : 0.32f));
+            pick.setBounds (r.removeFromLeft (loaded ? 210 : juce::jmin (340, r.getWidth() / 2))); r.removeFromLeft (8);
+            statusArea = {};
+            if (! loaded) { statusArea = r.withTrimmedLeft (6); return; }
+            openWin.setBounds (r.removeFromLeft (96)); r.removeFromLeft (6);
+            power.setBounds (r.removeFromLeft (46)); r.removeFromLeft (8);
+            removeBtn.setBounds (r.removeFromRight (34)); r.removeFromRight (8);
+            const int w = (r.getWidth() - 4 * 6) / 5;
+            for (auto* s : { &vol, &pan, &tr, &fine, &dly }) { s->setBounds (r.removeFromLeft (w)); r.removeFromLeft (6); }
+            return;
+        }
         auto r = getLocalBounds().reduced (4, 5);
         r.removeFromLeft (18);
         pick.setBounds (r.removeFromLeft (170)); r.removeFromLeft (4);
@@ -682,9 +790,16 @@ private:
     }
 };
 
-class HostedBar : public juce::Component, private juce::Timer
+class HostedBar : public juce::Component, public juce::FileDragAndDropTarget, private juce::Timer
 {
 public:
+    // un .vst3 lâché n importe où sur la carte : il s ouvre dans la première ligne libre
+    bool isInterestedInFileDrag (const juce::StringArray& f) override { return ! rows.isEmpty() && rows[0]->isInterestedInFileDrag (f); }
+    void filesDropped (const juce::StringArray& f, int x, int y) override
+    {
+        for (auto* r : rows) if (r->isVisible() && ! r->h().isLoaded()) { r->filesDropped (f, x, y); return; }
+        if (! rows.isEmpty()) rows[0]->filesDropped (f, x, y);
+    }
     explicit HostedBar (VariantProcessor& p) : proc (p)
     {
         for (int s = 0; s < VariantProcessor::numHosted; ++s)
@@ -699,12 +814,27 @@ public:
     }
     std::function<void()> onHeightChanged, onWindowOpened;
     static constexpr int rowH = 40, headerH = 30;
+    static int rowHt() { return ui::flat() ? 52 : rowH; }
+    static int headHt() { return ui::flat() ? 62 : headerH; }
 
-    int preferredHeight() const { return headerH + visibleRows() * rowH + 8; }
+    int preferredHeight() const { return headHt() + visibleRows() * rowHt() + (ui::flat() ? 14 : 8); }
 
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
+        if (ui::flat())
+        {
+            // V3 : même carte que tout le plugin (titre en couleur, panneau plat), une ligne pour dire à quoi ça sert
+            drawCard (g, getLocalBounds(), fr ("PLUGINS DANS VARIANT"), Palette::lavender);
+            g.setColour (Palette::dim);
+            g.setFont (uiFont (14.0f));
+            g.drawText (fr ("Serum, Vital, Zenology… jouent tes notes, accords et arpèges, puis passent dans tes effets"),
+                        juce::Rectangle<float> (14.0f, 32.0f, r.getWidth() - 28.0f, 20.0f), juce::Justification::centredLeft, true);
+            const float used = (float) (headHt() + visibleRows() * rowHt());
+            if (r.getHeight() - used > 30.0f)
+                g.drawText (fr ("ou glisse un fichier .vst3 ici"), r.withTrimmedTop (used).reduced (14.0f, 6.0f), juce::Justification::centredLeft, true);
+            return;
+        }
         g.setColour (Palette::panel);
         g.fillRoundedRectangle (r, 12.0f);
         g.setColour (anyLoaded() ? Palette::lavender.withAlpha (0.7f) : Palette::line);
@@ -712,18 +842,18 @@ public:
         auto t = getLocalBounds().reduced (14, 0).removeFromTop (headerH);
         g.setColour (Palette::lavender);
         g.fillRoundedRectangle (juce::Rectangle<float> (4.0f, 14.0f).withCentre ({ (float) t.getX() + 2.0f, (float) t.getCentreY() }), 2.0f);
-        g.setColour (Palette::text.withAlpha (0.75f));
-        g.setFont (uiFont (12.0f, juce::Font::bold).withExtraKerningFactor (0.08f));
-        g.drawText (fr ("PLUGINS DANS VARIANT"), t.withTrimmedLeft (12), juce::Justification::centredLeft);
+        g.setColour (Palette::text.withAlpha (ui::level >= 2 ? 0.88f : 0.75f));
+        g.setFont (headFont());
+        g.drawText (headTitle (fr ("PLUGINS DANS VARIANT")), t.withTrimmedLeft (12), juce::Justification::centredLeft);
         g.setColour (Palette::dim); g.setFont (uiFont (11.5f));
-        g.drawText (fr ("jusqu'à 8 VST en couches · jouent tes notes, accords et arpège · passent dans tes effets · fenêtre devant = ton clavier joue"),
+        if (ui::level < 2) g.drawText (fr ("jusqu'à 8 VST en couches · jouent tes notes, accords et arpège · passent dans tes effets · fenêtre devant = ton clavier joue"),
                     t.withTrimmedLeft (190), juce::Justification::centredLeft, true);
     }
 
     void resized() override
     {
-        auto r = getLocalBounds().reduced (8, 0).withTrimmedTop (headerH);
-        for (auto* row : rows) if (row->isVisible()) row->setBounds (r.removeFromTop (rowH));
+        auto r = getLocalBounds().reduced (8, 0).withTrimmedTop (headHt());
+        for (auto* row : rows) if (row->isVisible()) row->setBounds (r.removeFromTop (rowHt()));
     }
 
 private:
@@ -797,6 +927,20 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        if (ui::flat() && ! forArp)
+        {
+            // V3 : même carte que le reste du plugin — bouton Rec sobre, chrono, ce qu'il faut faire, puis les fichiers à glisser
+            drawCard (g, getLocalBounds(), fr ("PRISE  ·  enregistre ce que tu joues"), Palette::pink);
+            auto secs = [] (double s) { const int t = (int) s; return juce::String (t / 60) + ":" + juce::String (t % 60).paddedLeft ('0', 2); };
+            g.setColour (proc.takeStatus() == 2 ? juce::Colour (0xffe5484d) : Palette::text.withAlpha (proc.takeStatus() == 0 ? 0.4f : 0.95f));
+            g.setFont (uiFont (20.0f, juce::Font::bold));
+            g.drawFittedText (secs (proc.takeStatus() == 0 ? 0.0 : proc.takeSeconds()), timeArea.toNearestInt(), juce::Justification::centred, 1, 0.6f);
+            g.setColour (Palette::dim);
+            g.setFont (uiFont (14.0f));
+            const juce::String st = proc.takeStatus() == 0 ? fr ("Clique sur Rec puis joue : MIDI + son, prêts à glisser dans FL") : statusText();
+            g.drawFittedText (st, statusArea, juce::Justification::centredLeft, 1, 0.8f);
+            return;
+        }
         drawCard (g, getLocalBounds(), forArp ? fr ("PRISE DE L'ARPÈGE  ·  MIDI + WAV de ce que joue l'arpège") : fr ("PRISE  ·  enregistre ce que tu joues"), Palette::pink);
         g.setColour (proc.takeStatus() == 2 ? juce::Colour (0xffff4d6d) : Palette::dim);
         g.setFont (uiFont (12.0f, proc.takeStatus() == 2 ? juce::Font::bold : juce::Font::plain));
@@ -805,6 +949,24 @@ public:
 
     void resized() override
     {
+        if (ui::flat() && ! forArp)
+        {
+            auto r = getLocalBounds().reduced (14, 10).withTrimmedTop (26);
+            auto row = r.removeFromTop (36);
+            recBtn.setBounds (row.removeFromLeft (104)); row.removeFromLeft (8);
+            clearBtn.setBounds (row.removeFromRight (84)); row.removeFromRight (8);
+            row.removeFromLeft (6);
+            timeArea = row.toFloat();
+            r.removeFromTop (6);
+            statusArea = r.removeFromTop (20);
+            r.removeFromTop (8);
+            auto chips = r.removeFromTop (36);
+            const int cw = (chips.getWidth() - 8) / 2;
+            chipMidi.setBounds (chips.removeFromLeft (cw));
+            chips.removeFromLeft (8);
+            chipWav.setBounds (chips);
+            return;
+        }
         auto r = getLocalBounds().reduced (12, 6).withTrimmedTop (24);
         auto row = r.removeFromTop (30);
         recBtn.setBounds (row.removeFromLeft (juce::jmin (130, row.getWidth() / 2)));
@@ -821,6 +983,7 @@ public:
     }
 
     static constexpr int preferredHeight = 108;
+    static int prefHeight() { return ui::flat() ? 154 : preferredHeight; }
 
 private:
     juce::String statusText() const
@@ -831,7 +994,7 @@ private:
             case 1:  return fr ("Prêt : joue une note pour démarrer");
             case 2:  return fr ("● Enregistrement  ") + secs (proc.takeSeconds());
             case 3:  return fr ("Prise de ") + secs (proc.takeSeconds()) + fr ("  ·  glisse le MIDI ou le WAV dans FL");
-            default: return fr ("Clique sur Rec puis joue : MIDI + son, prêts à glisser dans FL");
+            default: return ui::level >= 2 ? juce::String() : fr ("Clique sur Rec puis joue : MIDI + son, prêts à glisser dans FL");   // (infobulle du bouton Rec)
         }
     }
 
@@ -851,6 +1014,7 @@ private:
         const int s = proc.takeStatus();
         const int sig = s * 100000 + (int) (proc.takeSeconds() * 10.0);
         if (sig != lastSig) { lastSig = sig; refresh(); }
+        if (ui::flat() && (s == 1 || s == 2)) { pulse += 0.1f; recBtn.pulse = 0.5f + 0.5f * std::sin (pulse * 3.0f); recBtn.repaint(); }
     }
 
     // un seul fichier par prise (glisser deux fois ne recrée pas de copie)
@@ -859,7 +1023,10 @@ private:
 
     VariantProcessor& proc;
     bool forArp = false;
-    juce::TextButton recBtn { fr ("● Rec") }, clearBtn { fr ("Effacer") };
+    RecDot recBtn { fr ("● Rec") };
+    juce::TextButton clearBtn { fr ("Effacer") };
+    juce::Rectangle<float> timeArea;
+    float pulse = 0.0f;
     juce::File wavFile, midFile;
     DragChip chipMidi { "MIDI .mid", Palette::lavender, [this] { return getMid(); } };
     DragChip chipWav  { "Audio .wav", Palette::pink, [this] { return getWav(); } };
@@ -869,7 +1036,7 @@ private:
 
 // Carte SAMPLE de la couche (inspirée du Sampler de FL Studio) : départ, longueur, fondus, points de boucle
 // en millisecondes, ping-pong et traitements "précalculés" (inverser, normaliser, DC, polarité, stéréo)
-class SampleCard : public juce::Component
+class SampleCard : public juce::Component, private juce::Timer
 {
 public:
     SampleCard (VariantProcessor& p, int l) : proc (p), layer (l)
@@ -919,12 +1086,49 @@ public:
             juce::Component::SafePointer<SampleCard> sp (this);
             juce::Timer::callAfterDelay (1500, [sp] { if (sp != nullptr) sp->trimBtn.setButtonText (fr ("Couper le blanc")); });
         };
+        if (ui::flat())
+        {
+            // V3 : moins de réglages (FL fait déjà le reste) — on garde Boucle et Inverser, les positions en %
+            for (int i = 0; i < toggles.size(); ++i) toggles[i]->setVisible (i == 0 || i == 2);
+            trimBtn.setVisible (false);
+            knobs[2]->makeRotary(); knobs[3]->makeRotary();
+            for (int i = 4; i < 7; ++i) { knobs[i]->setTextFunction ([] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + " %"; }); knobs[i]->makeHFill(); }
+            knobs[6]->setTextFunction (nullptr);
+            startTimerHz (4);
+        }
     }
 
-    void paint (juce::Graphics& g) override { drawCard (g, getLocalBounds(), fr ("SAMPLE  ·  comme le Sampler de FL"), Palette::blue); }
+    void timerCallback() override
+    {
+        if ((proc.getParam (VariantProcessor::layerId ("L", layer) + "SLoop") > 0.5f) != loopShown) { resized(); repaint(); }
+    }
+
+    void paint (juce::Graphics& g) override { drawCard (g, getLocalBounds(), ui::flat() ? juce::String ("SAMPLE") : fr ("SAMPLE  ·  comme le Sampler de FL"), Palette::blue); }
 
     void resized() override
     {
+        if (ui::flat())
+        {
+            // V3 épuré : Boucle et Inverser en grandes cases, 4 gros potards ; les réglages de boucle n'apparaissent qu'avec la boucle
+            auto r = getLocalBounds().reduced (12, 8).withTrimmedTop (26);
+            auto trow = r.removeFromTop (34);
+            const int tw = (trow.getWidth() - 8) / 2;
+            toggles[0]->setBounds (trow.removeFromLeft (tw)); trow.removeFromLeft (8);
+            toggles[2]->setBounds (trow);
+            r.removeFromTop (8);
+            loopShown = proc.getParam (VariantProcessor::layerId ("L", layer) + "SLoop") > 0.5f;
+            juce::Rectangle<int> lrow;
+            if (loopShown) { lrow = r.removeFromBottom (34); r.removeFromBottom (8); }
+            const int kw = r.getWidth() / 4;
+            for (int i = 0; i < 4; ++i) knobs[i]->setBounds (r.removeFromLeft (kw));
+            const int bw = (lrow.getWidth() - 2 * 8) / 3;
+            for (int i = 4; i < 7; ++i)
+            {
+                knobs[i]->setVisible (loopShown);
+                if (loopShown) { knobs[i]->setBounds (lrow.removeFromLeft (bw)); lrow.removeFromLeft (8); }
+            }
+            return;
+        }
         trimBtn.setBounds (getLocalBounds().reduced (10, 4).removeFromTop (20).removeFromRight (118));
         auto r = getLocalBounds().reduced (10, 6).withTrimmedTop (20);
         // carte étroite (à côté de la forme d'onde) : interrupteurs sur 2 rangées, potards en dessous
@@ -942,6 +1146,7 @@ private:
     juce::OwnedArray<LabeledKnob> knobs;
     juce::OwnedArray<ParamToggle> toggles;
     juce::TextButton trimBtn { fr ("Couper le blanc") };
+    bool loopShown = false;
 };
 
 //==============================================================================
@@ -1143,6 +1348,104 @@ private:
     float startVal = 0.0f, lastSig = -1.0f, frozenZoom = 0.0f;
 };
 
+//==============================================================================
+// Fenêtre « En direct » (bas de l'onglet Son) : les notes envoyées par le piano roll du logiciel
+// (FL Studio, Ableton, Logic…) défilent de droite à gauche, la note qui joue s'allume à droite.
+class LiveMidiView : public juce::Component, private juce::Timer
+{
+public:
+    explicit LiveMidiView (VariantProcessor& p) : proc (p) { startTimerHz (30); }
+    static constexpr double windowSecs = 6.0;
+
+    void paint (juce::Graphics& g) override
+    {
+        drawCard (g, getLocalBounds(), fr ("EN DIRECT  ·  les notes du piano roll de ton logiciel"), Palette::pink);
+        auto area = getLocalBounds().toFloat().reduced (12.0f, 8.0f).withTrimmedTop (28.0f);
+        g.setColour (Palette::bg.withAlpha (0.55f));
+        g.fillRoundedRectangle (area, 6.0f);
+        const auto label = area.removeFromLeft (34.0f);
+        area = area.reduced (2.0f, 4.0f);
+
+        // on reconstitue les notes (début / fin) des 6 dernières secondes
+        struct N { int note; double a, b; int vel; };
+        std::vector<N> notes;
+        const double now = proc.liveNow.load(), from = now - windowSecs;
+        std::array<double, 128> startAt; startAt.fill (-1.0);
+        std::array<int, 128> velAt {};
+        const int w = proc.liveWrite.load();
+        for (int k = 0; k < VariantProcessor::liveN; ++k)
+        {
+            const auto& e = proc.liveBuf[(size_t) ((w + k) % VariantProcessor::liveN)];
+            if (e.t < 0.0) continue;
+            if (e.on && e.vel > 0) { startAt[e.note] = e.t; velAt[e.note] = e.vel; }
+            else if (startAt[e.note] >= 0.0) { if (e.t > from) notes.push_back ({ e.note, startAt[e.note], e.t, velAt[e.note] }); startAt[e.note] = -1.0; }
+        }
+        for (int k = 0; k < 128; ++k) if (startAt[(size_t) k] >= 0.0) notes.push_back ({ k, startAt[(size_t) k], now, velAt[(size_t) k] });
+
+        // hauteur : suit les notes jouées (au moins une octave), en douceur
+        int lo = 127, hi = 0;
+        for (auto& n : notes) { lo = juce::jmin (lo, n.note); hi = juce::jmax (hi, n.note); }
+        if (notes.empty()) { lo = 60; hi = 71; }
+        if (hi - lo < 11) { const int mid = (lo + hi) / 2; lo = mid - 6; hi = mid + 5; }
+        viewLo += ((float) lo - 1.0f - viewLo) * 0.15f;
+        viewHi += ((float) hi + 1.0f - viewHi) * 0.15f;
+        const float span = juce::jmax (6.0f, viewHi - viewLo);
+        auto yOf = [&] (int note) { return area.getBottom() - ((float) note - viewLo) / span * area.getHeight(); };
+        const float rh = juce::jmax (3.0f, area.getHeight() / span - 1.0f);
+
+        // lignes des do + noms, repères chaque seconde (qui défilent)
+        g.setFont (uiFont (13.0f));
+        for (int c = 0; c <= 120; c += 12)
+        {
+            const float y = yOf (c);
+            if (y < area.getY() || y > area.getBottom()) continue;
+            g.setColour (Palette::line.withAlpha (0.6f));
+            g.fillRect (area.getX(), y, area.getWidth(), 1.0f);
+            g.setColour (Palette::dim);
+            g.drawText (theory::noteName (c), label.withY (y - 10.0f).withHeight (16.0f), juce::Justification::centred);
+        }
+        for (double s = std::ceil (from); s <= now; s += 1.0)
+        {
+            const float x = area.getX() + (float) ((s - from) / windowSecs) * area.getWidth();
+            g.setColour (Palette::line.withAlpha (0.35f));
+            g.fillRect (x, area.getY(), 1.0f, area.getHeight());
+        }
+        g.saveState();
+        g.reduceClipRegion (area.toNearestInt());
+        for (auto& n : notes)
+        {
+            const float x0 = area.getX() + (float) ((juce::jmax (n.a, from) - from) / windowSecs) * area.getWidth();
+            const float x1 = area.getX() + (float) ((n.b - from) / windowSecs) * area.getWidth();
+            const bool playing = n.b >= now;
+            auto r = juce::Rectangle<float> (x0, yOf (n.note) - rh, juce::jmax (3.0f, x1 - x0), rh);
+            const auto c = Palette::pink.interpolatedWith (Palette::bg, 0.45f * (1.0f - (float) n.vel / 127.0f));
+            g.setColour (playing ? c.brighter (0.25f) : c);
+            g.fillRoundedRectangle (r, 2.5f);
+            if (playing && r.getWidth() > 26.0f && rh >= 10.0f)
+            {
+                g.setColour (juce::Colours::black.withAlpha (0.8f));
+                g.setFont (uiFont (juce::jmin (13.0f, rh), juce::Font::bold));
+                g.drawText (theory::noteName (n.note), r.reduced (4.0f, 0.0f), juce::Justification::centredRight, false);
+            }
+        }
+        g.restoreState();
+        // tête de lecture à droite (le moment présent)
+        g.setColour (Palette::pink);
+        g.fillRect (area.getRight() - 1.5f, area.getY(), 2.0f, area.getHeight());
+        if (notes.empty())
+        {
+            g.setColour (Palette::dim);
+            g.setFont (uiFont (14.0f));
+            g.drawText (fr ("Lance la lecture dans ton logiciel : les notes de ton piano roll s'affichent ici en direct"), area, juce::Justification::centred, true);
+        }
+    }
+
+private:
+    void timerCallback() override { if (isShowing()) repaint(); }
+    VariantProcessor& proc;
+    float viewLo = 59.0f, viewHi = 72.0f;
+};
+
 class SoundContent : public juce::Component, private juce::Timer
 {
 public:
@@ -1215,6 +1518,8 @@ public:
         regen.setTooltip (fr ("Recalcule une nouvelle série de variantes à partir des mêmes sons"));
         regen.onClick = [this] { proc.regenerateVariations (true); };
 
+        addChildComponent (liveView);
+        liveView.setVisible (ui::flat());
         selectLayer (proc.selectedLayer);
     }
 
@@ -1234,7 +1539,11 @@ public:
     }
 
     void soundChanged() { waveform.setSound (proc.getSound()); for (auto* c : chips) c->repaint(); repaint(); }
-    int currentHeight() const { return contentHeight - 50 + juce::jmax (hostedBar.preferredHeight(), TakeCard::preferredHeight) + (showExtraLayers() ? extraRowH : 0); }
+    int currentHeight() const
+    {
+        if (ui::level < 2) return contentHeight - 50 + juce::jmax (hostedBar.preferredHeight(), TakeCard::preferredHeight) + (showExtraLayers() ? extraRowH : 0);
+        return const_cast<SoundContent*> (this)->layoutNew (false);   // hauteur réelle de la nouvelle disposition
+    }
     void wireHosted (std::function<void()> heightChanged, std::function<void()> windowOpened)
     {
         onContentHeight = heightChanged;
@@ -1323,7 +1632,8 @@ public:
         auto info = infoArea;
         auto snd = proc.getSound();
         const int l = proc.selectedLayer;
-        if (snd != nullptr && snd->layers[(size_t) l].valid)
+        if (ui::flat()) {}   // V3 : pas de petite ligne d infos (le nom est déjà sur la couche)
+        else if (snd != nullptr && snd->layers[(size_t) l].valid)
         {
             const auto& ld = snd->layers[(size_t) l];
             const double secs = ld.source.getNumSamples() / ld.rate;
@@ -1335,7 +1645,7 @@ public:
             as.setWordWrap (juce::AttributedString::none);
             as.draw (g, info.toFloat());
         }
-        else
+        else if (ui::level < 2)   // interface optimisée : la zone de dépôt au-dessus le dit déjà
         {
             g.setColour (Palette::dim);
             g.setFont (uiFont (13.0f));
@@ -1345,6 +1655,7 @@ public:
         drawCard (g, mixCard, fr ("MÉLANGE DES COUCHES & SORTIE"), Palette::peach);
         g.setColour (Palette::dim);
         g.setFont (uiFont (12.0f));
+        if (ui::level < 2)   // explications : dans les infobulles en interface optimisée
         g.drawFittedText (fr ("« Une note = une couche » : dans un accord de 3 notes avec 3 sons, chaque note joue son propre son "
                               "(marche aussi avec l'arpège). « Naturel » ajoute de petits décalages entre les couches."),
                           mixText, juce::Justification::topLeft, 4);
@@ -1358,19 +1669,104 @@ public:
             "Textures marquées + bégaiements, cloche, lo-fi : chaque note devient une petite surprise." };
         g.setColour (Palette::dim);
         g.setFont (uiFont (12.0f));
+        if (ui::level < 2)
         g.drawFittedText (fr (desc[juce::jlimit (0, 2, lastStyle < 0 ? 0 : lastStyle)]), varText, juce::Justification::topLeft, 3, 1.0f);
 
         drawCard (g, glideCard, fr ("SLIDE / GLIDE"), Palette::blue);
         g.setColour (Palette::dim);
         g.setFont (uiFont (12.0f));
+        if (ui::level < 2)
         g.drawFittedText (fr ("Legato : les notes slide du piano roll de FL marchent direct (une note qui en chevauche une autre fait glisser le son en cours sans le relancer, comme un one-shot de 808). "
                               "Toujours : chaque note glisse depuis la précédente. Dans le piano roll du plugin, une note marquée « Slide » glisse toujours."),
                           glideText, juce::Justification::topLeft, 4, 1.0f);
 
     }
 
+    // V2 : couches en colonne à gauche (comme des pistes), cartes à droite
+    // V3 : couches en onglets sur une ligne, le son en pleine largeur, puis les réglages sur 2 colonnes (bien moins à faire défiler)
+    int layoutNew (bool apply)
+    {
+        const int W = juce::jmax (600, getWidth());
+        const bool ex = showExtraLayers();
+        if (apply) extraShown = ex;
+        const int nChips = ex ? maxLayers : 4;
+        auto block = [&] (int b, juce::Rectangle<int> rect)
+        {
+            if (! apply) return;
+            cards.rects[(size_t) b] = rect;
+            cards.handles[(size_t) b] = {};
+            layoutBlock (b, rect);
+        };
+        auto chipsVisible = [&] { if (apply) for (int i = 0; i < chips.size(); ++i) chips[i]->setVisible (i < nChips); };
+        if (ui::sidebar())
+        {
+            const int colW = 200, chipH = 70;
+            int cy = 0;
+            chipsVisible();
+            for (int i = 0; i < nChips; ++i) { if (apply) chips[i]->setBounds (0, cy, colW, chipH); cy += chipH + 6; }
+            cy += 6;
+            if (apply) autoButton.setBounds (0, cy, colW, 34);
+            cy += 40;
+            if (apply) scaleKbButton.setBounds (0, cy, colW, 34);
+            cy += 34;
+            const int x = colW + 14, w = W - x;
+            int ry = 0;
+            for (int bi = 0; bi < numBlocks; ++bi)
+            {
+                const int b = cards.order[(size_t) bi];
+                if (bi > 0) ry += 12;
+                const int h = blockHeight (b, w);
+                block (b, { x, ry, w, h });
+                ry += h;
+            }
+            return juce::jmax (cy, ry) + 16;
+        }
+        // ---- V3
+        {
+            auto strip = juce::Rectangle<int> (0, 0, W, 40);
+            const int bw = 128;
+            if (apply) { scaleKbButton.setBounds (strip.removeFromRight (bw)); strip.removeFromRight (6); autoButton.setBounds (strip.removeFromRight (bw)); }
+            else strip.removeFromRight (2 * bw + 6);
+            strip.removeFromRight (10);
+            const int cw = (strip.getWidth() - (nChips - 1) * 4) / nChips;
+            chipsVisible();
+            for (int i = 0; i < nChips; ++i) { if (apply) chips[i]->setBounds (strip.removeFromLeft (cw)); else strip.removeFromLeft (cw); strip.removeFromLeft (4); }
+        }
+        int y = 50;
+        const int sh = blockHeight (blockSound, W);
+        block (blockSound, { 0, y, W, sh });
+        y += sh + 12;
+        // juste sous le son : tes plugins dans Variant + l enregistrement (bien visibles)
+        const int hh = blockHeight (blockHosted, W);
+        block (blockHosted, { 0, y, W, hh });
+        y += hh + 12;
+        // la couche choisie en pleine largeur, puis 4 grandes cases carrées (2 x 2) : enveloppe, mélange, variations, slide
+        const int lh = blockHeight (0, W);
+        block (0, { 0, y, W, lh });
+        y += lh + 12;
+        const int colW = (W - 12) / 2;
+        const int sq = squareH;
+        block (1, { 0, y, colW, sq });             block (2, { colW + 12, y, W - colW - 12, sq });   y += sq + 12;
+        block (3, { 0, y, colW, sq });             block (4, { colW + 12, y, W - colW - 12, sq });   y += sq + 12;
+        // tout en bas : ce que joue le piano roll du logiciel, en direct
+        if (apply) liveView.setBounds (0, y, W, 190);
+        y += 190 + 12;
+        return y + 4;
+    }
+
     void resized() override
     {
+        if (ui::level >= 2)
+        {
+            const int h = layoutNew (true);
+            if (h != lastNewH && getWidth() > 0)   // la hauteur dépend de la largeur : on prévient la page qui défile
+            {
+                lastNewH = h;
+                juce::Component::SafePointer<SoundContent> self (this);
+                juce::MessageManager::callAsync ([self] { if (self != nullptr && self->onContentHeight) self->onContentHeight(); });
+            }
+            return;
+        }
         auto r = getLocalBounds();
         auto chipRow = r.removeFromTop (84);   // + volume et solo sous chaque couche
         auto btns = chipRow.removeFromRight (170);
@@ -1405,11 +1801,23 @@ public:
 
     // cases : 0 couche, 1 enveloppe, 2 mélange, 3 variations, 4 slide, 5 son + sample, 6 plugins + prise
     enum { numBlocks = 7, blockSound = 5, blockHosted = 6 };
-    int blockHeight (int b) const
+    int blockHeight (int b, int width = 0) const
     {
+        if (ui::flat())
+        {
+            if (b == blockHosted) return juce::jmax (hostedBar.preferredHeight(), TakeCard::prefHeight());
+            if (b == blockSound) return 236 + 8 + 34;
+            if (b == 0) return 196;
+        }
         static const int heights[] = { 140, 150, 150, 190, 158, 178 + 6 + 30 };
-        return b == blockHosted ? juce::jmax (hostedBar.preferredHeight(), TakeCard::preferredHeight) : heights[b];
+        static const int compact[] = { 140, 140, 112, 132, 112, 178 + 6 + 30 };   // sans les paragraphes d'explication
+        static const int narrowH[] = { 162, 140, 168, 132, 112, 178 + 6 + 30 };    // carte étroite (V2 à droite des couches, V3 en 2 colonnes)
+        if (b == blockHosted) return (ui::level >= 2 && width > 0 && width < narrowW) ? hostedBar.preferredHeight() + 8 + TakeCard::preferredHeight
+                                                                               : juce::jmax (hostedBar.preferredHeight(), TakeCard::preferredHeight);
+        if (ui::level >= 2 && width > 0 && width < narrowW) return narrowH[b];
+        return ui::level >= 2 ? compact[b] : heights[b];
     }
+    static constexpr int narrowW = 760;
     static std::vector<int> defaultBlockOrder()
     {
         // avant v3.21 : seulement les 5 cases du bas (« soundOrder ») -> on garde leur ordre sous le son et les plugins
@@ -1428,13 +1836,64 @@ public:
 private:
     CardOrder cards { "son", numBlocks, defaultBlockOrder() };
     CardOrderMouse cardMouse { *this, cards, [this] { resized(); repaint(); } };
+    static bool narrow (juce::Rectangle<int> rect) { return ui::level >= 2 && rect.getWidth() < narrowW; }
+    static constexpr int squareH = 236;
+    // V3 : grandes cases carrées, réglages répartis sur toute la case (gros potards, rien de serré)
+    void layoutSquare (int b, juce::Rectangle<int> rect)
+    {
+        auto in = rect.reduced (14, 10).withTrimmedTop (28);
+        auto knobRow = [] (juce::Rectangle<int> row, std::initializer_list<juce::Component*> ks)
+        {
+            const int kw = row.getWidth() / (int) ks.size();
+            for (auto* k : ks) k->setBounds (row.removeFromLeft (kw).reduced (2, 0));
+        };
+        if (b == 1)
+        {
+            envCard = rect;
+            envGraph.setBounds (in.removeFromTop (in.getHeight() * 42 / 100));
+            in.removeFromTop (8);
+            knobRow (in, { &envDelay, &attack, &envHold, &decay, &sustain, &release });
+        }
+        else if (b == 2)
+        {
+            mixCard = rect; mixText = {}; outCard = {};
+            auto combos = in.removeFromTop (52);
+            const int cw = combos.getWidth();
+            layerMode.setBounds (combos.removeFromLeft (cw * 44 / 100)); combos.removeFromLeft (8);
+            layerOrder.setBounds (combos.removeFromLeft (cw * 24 / 100)); combos.removeFromLeft (8);
+            loopChord.setBounds (combos);
+            in.removeFromTop (10);
+            knobRow (in, { &layerHuman, &velocity, &gain, &tune });
+        }
+        else if (b == 3)
+        {
+            varCard = rect; varText = {};
+            varOn.setBounds (rect.reduced (14, 8).removeFromTop (24).removeFromRight (110));
+            varStyle.setBounds (in.removeFromTop (34));
+            in.removeFromTop (8);
+            auto bottom = in.removeFromBottom (34);
+            regen.setBounds (bottom.removeFromLeft (bottom.getWidth() / 2));
+            bottom.removeFromLeft (12);
+            dots.setBounds (bottom);
+            in.removeFromBottom (6);
+            knobRow (in, { &varAmount, &varCount, &velTone });
+        }
+        else
+        {
+            glideCard = rect; glideText = {};
+            glideMode.setBounds (in.removeFromTop (34));
+            in.removeFromTop (12);
+            knobRow (in, { &glideTime, &glideCurve, &slideIn });
+        }
+    }
     void layoutBlock (int b, juce::Rectangle<int> rect)
     {
+      if (ui::flat() && b >= 1 && b <= 4) { layoutSquare (b, rect); return; }
       if (b == blockSound)
       {
             // forme d'onde à gauche, réglages Sample (comme le Sampler de FL) à droite, puis la ligne Métamorphose / Jouer en entier
             auto r = rect;
-            auto wr = r.removeFromTop (178);
+            auto wr = r.removeFromTop (ui::flat() ? 236 : 178);
             if (sampleCard)
             {
                 sampleCard->setBounds (wr.removeFromRight (wr.getWidth() * 48 / 100));
@@ -1442,11 +1901,11 @@ private:
             }
             wr.removeFromRight (10);
             waveform.setBounds (wr);
-            r.removeFromTop (6);
-            auto info = r.removeFromTop (30);
-            oneShot.setBounds (info.removeFromRight (140));
+            r.removeFromTop (ui::flat() ? 8 : 6);
+            auto info = r.removeFromTop (ui::flat() ? 34 : 30);
+            oneShot.setBounds (info.removeFromRight (ui::flat() ? 190 : 140));
             info.removeFromRight (8);
-            morphBtn.setBounds (info.removeFromRight (200));   // bien visible, juste sous le son
+            morphBtn.setBounds (info.removeFromRight (ui::flat() ? 240 : 200));   // bien visible, juste sous le son
             info.removeFromRight (4);
             morphRedoBtn.setBounds (info.removeFromRight (104));
             info.removeFromRight (4);
@@ -1459,7 +1918,15 @@ private:
       {
             // moitié gauche : VST ouverts dans Variant · moitié droite : « Prise » (enregistre ce que tu joues en MIDI + WAV)
             auto hb = rect;
-            takeCard.setBounds (hb.removeFromRight (hb.getWidth() / 2 - 4).withHeight (TakeCard::preferredHeight));
+            if (ui::flat())
+            {
+                takeCard.setBounds (hb.removeFromRight (hb.getWidth() * 36 / 100));
+                hb.removeFromRight (12);
+                hostedBar.setBounds (hb);
+                return;
+            }
+            if (narrow (rect)) { hostedBar.setBounds (hb.removeFromTop (hostedBar.preferredHeight())); hb.removeFromTop (8); takeCard.setBounds (hb.withHeight (TakeCard::preferredHeight)); return; }   // étroit : l un sous l autre
+            takeCard.setBounds (hb.removeFromRight (ui::flat() ? hb.getWidth() * 38 / 100 : hb.getWidth() / 2 - 4).withHeight (TakeCard::preferredHeight));
             hb.removeFromRight (8);
             hostedBar.setBounds (hb.withHeight (hostedBar.preferredHeight()));
             return;
@@ -1481,6 +1948,19 @@ private:
       {
         mixCard = rect;
         auto m = mixCard.reduced (14, 10).withTrimmedTop (22);
+        if (narrow (rect))   // carte étroite : les 3 listes sur une ligne, les 4 potards dessous
+        {
+            auto combos = m.removeFromTop (48);
+            const int cw = combos.getWidth();
+            layerMode.setBounds (combos.removeFromLeft (cw * 44 / 100)); combos.removeFromLeft (6);
+            layerOrder.setBounds (combos.removeFromLeft (cw * 22 / 100)); combos.removeFromLeft (6);
+            loopChord.setBounds (combos);
+            m.removeFromTop (4);
+            const int kw = m.getWidth() / 4;
+            for (auto* k : { &layerHuman, &velocity, &gain, &tune }) k->setBounds (m.removeFromLeft (kw));
+            mixText = {}; outCard = {};
+            return;
+        }
         // mélange + sortie dans la même carte : réglages de couches à gauche, 4 boutons à droite
         auto knobs = m.removeFromRight (300);
         const int kw = knobs.getWidth() / 4;
@@ -1504,27 +1984,27 @@ private:
         auto title = v.removeFromTop (18);
         varOn.setBounds (title.removeFromRight (110).withSizeKeepingCentre (110, 22).translated (0, 2));
         v.removeFromTop (8);
-        auto left = v.removeFromLeft (390);
+        auto left = v.removeFromLeft (narrow (rect) ? v.getWidth() * 52 / 100 : 390);
         varStyle.setBounds (left.removeFromTop (32));
         left.removeFromTop (8);
-        varText = left.removeFromTop (34);
-        left.removeFromTop (6);
+        varText = ui::level >= 2 ? juce::Rectangle<int>() : left.removeFromTop (34);
+        left.removeFromTop (ui::level >= 2 ? 2 : 6);
         auto bottom = left.removeFromTop (32);
-        regen.setBounds (bottom.removeFromLeft (190));
+        regen.setBounds (bottom.removeFromLeft (juce::jmin (190, bottom.getWidth() * 6 / 10)));
         bottom.removeFromLeft (10);
         dots.setBounds (bottom);
-        v.removeFromLeft (20);
+        v.removeFromLeft (narrow (rect) ? 10 : 20);
         const int w = v.getWidth() / 3;
         for (auto* k : { &varAmount, &varCount, &velTone }) k->setBounds (v.removeFromLeft (w).reduced (2, 0));
         return;
       }
         glideCard = rect;
         auto gc = glideCard.reduced (14, 10).withTrimmedTop (24);
-        auto gl = gc.removeFromLeft (390);
+        auto gl = gc.removeFromLeft (narrow (rect) ? gc.getWidth() * 45 / 100 : 390);
         glideMode.setBounds (gl.removeFromTop (32));
         gl.removeFromTop (8);
         glideText = gl;
-        gc.removeFromLeft (20);
+        gc.removeFromLeft (narrow (rect) ? 10 : 20);
         const int gw = gc.getWidth() / 3;
         for (auto* k : { &glideTime, &glideCurve, &slideIn }) k->setBounds (gc.removeFromLeft (gw).reduced (2, 0));
     }
@@ -1543,6 +2023,7 @@ public:
     WaveformView waveform { proc };
     HostedBar hostedBar { proc };
     TakeCard takeCard { proc };
+    LiveMidiView liveView { proc };
     juce::TextButton libraryButton, autoButton, scaleKbButton, morphBtn, morphUndoBtn, morphRedoBtn;
     void updateMorphButtons()
     {
@@ -1611,7 +2092,7 @@ private:
     std::unique_ptr<LayerControls> layerControls;
     std::unique_ptr<SampleCard> sampleCard;
     juce::Rectangle<int> infoArea, mixCard, mixText, envCard, outCard, varCard, varText, glideCard, glideText;
-    int lastStyle = -1, chipTick = 0;
+    int lastStyle = -1, chipTick = 0, lastNewH = -1;
 };
 
 class SoundPage : public juce::Component
@@ -1819,6 +2300,8 @@ private:
             mb->onClick = [this] { showingPresets = true; showingMine = true; selectedTag = {}; search.clear(); refreshSounds(); };
             mb->isSelected = [this] { return showingPresets && showingMine; };
             catHolder.addAndMakeVisible (mb);
+            if (! presets::userPresets().isEmpty())   // plus de dossier de presets d arpège d usine : la case n apparaît que s il y a des presets à toi dedans
+            {
             auto* pb = catButtons.add (new CatButton (juce::String::fromUTF8 ("★ ") + library::presetFolderName()));
             pb->setColour (juce::TextButton::buttonOnColourId, Palette::mint);
             pb->setTooltip (fr ("Presets d'arpège rangés dans ta banque : son + arpège + accords + effets"));
@@ -1829,6 +2312,7 @@ private:
             };
             pb->isSelected = [this] { return showingPresets && ! showingMine; };
             catHolder.addAndMakeVisible (pb);
+            }
         }
         // tes catégories (Trap, Ambiant…) : tu choisis le nom, un son peut être dans plusieurs
         for (auto& tn : library::tags::names())
@@ -2428,7 +2912,7 @@ public:
                         g.drawText (names[n], k, juce::Justification::centred);
                     }
                     g.setColour (Palette::dim); g.setFont (uiFont (11.0f));
-                    g.drawText (fr ("bleu = dans la gamme · violet = recalé"), spec.toNearestInt().removeFromTop (14), juce::Justification::topRight);
+                    if (ui::level < 2) g.drawText (fr ("bleu = dans la gamme · violet = recalé"), spec.toNearestInt().removeFromTop (14), juce::Justification::topRight);
                 }
                 break;
             }
@@ -2786,7 +3270,7 @@ public:
                     e.toNearestInt().removeFromBottom (14), juce::Justification::centredRight);
         if (cur != 0)
         {
-            g.drawText (fr ("clique pour modifier (copie dans « Perso »)"), e.toNearestInt().removeFromTop (14), juce::Justification::centredRight);
+            if (ui::level < 2) g.drawText (fr ("clique pour modifier (copie dans « Perso »)"), e.toNearestInt().removeFromTop (14), juce::Justification::centredRight);
         }
     }
 
@@ -3527,7 +4011,7 @@ public:
         g.drawText (title, t.withTrimmedLeft (16).removeFromLeft (130), juce::Justification::centredLeft);
         g.setColour (Palette::dim);
         g.setFont (uiFont (11.5f));
-        g.drawText (subtitle, t.withTrimmedLeft (150).withTrimmedRight (508), juce::Justification::centredLeft, true);
+        if (ui::level < 2) g.drawText (subtitle, t.withTrimmedLeft (150).withTrimmedRight (508), juce::Justification::centredLeft, true);
     }
 
     void resized() override
@@ -3546,21 +4030,24 @@ public:
         top.removeFromRight (6);
         nextPreset.setBounds (top.removeFromRight (26).reduced (0, 1));
         top.removeFromRight (3);
-        presets.setBounds (top.removeFromRight (160).reduced (0, 1));
+        const bool tight = top.getWidth() < 600;   // carte étroite : liste de presets plus courte, « Hasard » dans le clic droit
+        presets.setBounds (top.removeFromRight (tight ? 120 : 160).reduced (0, 1));
         top.removeFromRight (3);
         prevPreset.setBounds (top.removeFromRight (26).reduced (0, 1));
         top.removeFromRight (6);
-        randomize.setBounds (top.removeFromRight (76).reduced (0, 1));
+        randomize.setVisible (! tight);
+        if (! tight) randomize.setBounds (top.removeFromRight (76).reduced (0, 1));
         r.removeFromTop (8);
         // grand visuel à gauche, réglages en grille à droite (2 rangées si besoin)
         if (collapsed) return;
-        if (gross) gross->setBounds (r.removeFromLeft (560)); else if (glitch) glitch->setBounds (r.removeFromLeft (520));
-        else if (eq) eq->setBounds (r.removeFromLeft (600)); else if (liquid) liquid->setBounds (r.removeFromLeft (520)); else visual->setBounds (r.removeFromLeft (230));
+        auto big = [&r] (int want) { return juce::jmin (want, r.getWidth() * 60 / 100); };   // carte étroite (V2) : les réglages gardent leur place
+        if (gross) gross->setBounds (r.removeFromLeft (big (560))); else if (glitch) glitch->setBounds (r.removeFromLeft (big (520)));
+        else if (eq) eq->setBounds (r.removeFromLeft (big (600))); else if (liquid) liquid->setBounds (r.removeFromLeft (big (520))); else visual->setBounds (r.removeFromLeft (big (230)));
         r.removeFromLeft (12);
         const int n = knobs.size() + 1;
         const int perRow = n > 5 ? (n + 1) / 2 : n;
         const int rows = (n + perRow - 1) / perRow;
-        const int w = juce::jmin (110, r.getWidth() / perRow);
+        const int w = ui::flat() ? r.getWidth() / perRow : juce::jmin (110, r.getWidth() / perRow);   // V3 : les potards occupent toute la case
         const int h = r.getHeight() / rows;
         int idx = 0;
         auto place = [&] (juce::Component& c) { const int row = idx / perRow, col = idx % perRow; c.setBounds (r.getX() + col * w, r.getY() + row * h, w, h); ++idx; };
@@ -3688,6 +4175,7 @@ public:
         setTooltip (fr (fxs::def (t).name) + "  —  " + fr (fxs::def (t).desc) + "\n" + fr ("Glisse-le dans la chaîne, ou clique pour l'ajouter"));
     }
     std::function<void (int)> onAdd;
+    int getType() const { return type; }
     float time = 0.0f;
 
     void paint (juce::Graphics& g) override
@@ -3695,6 +4183,20 @@ public:
         const juce::Colour cols[] = { Palette::peach, Palette::pink, Palette::blue, Palette::mint, Palette::lavender };
         const auto accent = cols[type % 5];
         auto r = getLocalBounds().toFloat().reduced (2.0f);
+        if (getHeight() < 40)
+        {
+            // V2 (liste) / V3 (pastilles) : petite icône + nom sur une ligne
+            r = getLocalBounds().toFloat().reduced (1.0f);
+            g.setColour (over ? accent.withAlpha (0.16f) : (ui::flat() ? Palette::text.withAlpha (0.06f) : Palette::panel));
+            g.fillRoundedRectangle (r, ui::flat() ? 5.0f : 7.0f);
+            if (! ui::flat()) { g.setColour (over ? accent : Palette::line.withAlpha (0.7f)); g.drawRoundedRectangle (r, 7.0f, 1.0f); }
+            auto ic = r.reduced (6.0f, 5.0f).removeFromLeft (r.getHeight() - 10.0f + 8.0f);
+            fxs::drawIcon (g, type, ic, over ? time * 1.8f : 0.0f, accent);
+            g.setColour (Palette::text.withAlpha (over ? 1.0f : 0.88f));
+            g.setFont (uiFont (13.5f, juce::Font::bold));
+            g.drawFittedText (fr (fxs::def (type).name), r.withTrimmedLeft (ic.getRight() - r.getX() + 6.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
+            return;
+        }
         if (over)
         {
             g.setColour (accent.withAlpha (0.18f));
@@ -3705,19 +4207,20 @@ public:
         g.setColour (over ? accent : Palette::line);
         g.drawRoundedRectangle (r, 12.0f, 1.0f);
 
-        auto iconArea = r.reduced (10.0f, 6.0f).removeFromTop (30.0f);
+        auto iconArea = r.reduced (10.0f, 7.0f).removeFromTop (ui::flat() ? 42.0f : 30.0f);
         g.setColour (accent.withAlpha (0.08f));
         g.fillRoundedRectangle (iconArea.expanded (4.0f, 2.0f), 8.0f);
         fxs::drawIcon (g, type, iconArea, over ? time * 1.8f : time, accent);
 
         g.setColour (Palette::text);
-        g.setFont (uiFont (13.5f, juce::Font::bold));
-        g.drawText (fr (fxs::def (type).name), r.withTrimmedTop (40.0f).removeFromTop (17.0f), juce::Justification::centred, true);
-        // description lisible : sur 2 lignes, sous le nom (plus de texte écrasé)
+        g.setFont (uiFont (ui::flat() ? 15.0f : 13.5f, juce::Font::bold));
+        g.drawText (fr (fxs::def (type).name), r.withTrimmedTop (ui::flat() ? 54.0f : 40.0f).removeFromTop (ui::flat() ? 22.0f : 17.0f), juce::Justification::centred, true);
+        if (ui::level >= 2) return;   // interface optimisée : le nom suffit, la description est dans l'infobulle
+        // description lisible : sous le nom (plus de texte écrasé)
         g.setColour (Palette::text.withAlpha (0.62f));
         g.setFont (uiFont (11.0f));
         g.drawFittedText (fr (fxs::def (type).desc), r.withTrimmedTop (57.0f).withTrimmedBottom (3.0f).toNearestInt().reduced (6, 0),
-                          juce::Justification::centredTop, 2, 0.85f);
+                          juce::Justification::centredTop, ui::level >= 1 ? 1 : 2, 0.85f);
     }
 
     void mouseEnter (const juce::MouseEvent&) override { over = true; repaint(); }
@@ -3798,7 +4301,12 @@ public:
 
     static constexpr int collapsedH = 48;
     int cardH (const SlotCard* c) const { return openSlots.count (c->getSlot()) ? SlotCard::heightFor (c->getType()) : collapsedH; }
-    int neededHeight() const { int h = chainTop + 40; for (auto* c : cards) h += cardH (c) + 8; return cards.isEmpty() ? h + SlotCard::cardHeight : h; }
+    int neededHeight() const
+    {
+        int h = chainTop + 40; for (auto* c : cards) h += cardH (c) + 8;
+        h = cards.isEmpty() ? h + SlotCard::cardHeight : h;
+        return ui::sidebar() ? juce::jmax (h, paletteBottom + 16) : h;   // V2 : la liste des effets peut être plus haute que la chaîne
+    }
 
     // glisser-déposer depuis la palette
     bool isInterestedInDragSource (const SourceDetails& d) override { return d.description.toString().startsWith ("fx:"); }
@@ -3816,14 +4324,14 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.setColour (Palette::text.withAlpha (0.65f));
-        g.setFont (uiFont (12.5f, juce::Font::bold).withExtraKerningFactor (0.08f));
+        g.setColour (Palette::text.withAlpha (ui::level >= 2 ? 0.88f : 0.65f));
+        g.setFont (headFont());
        #ifndef VARIANT_SINGLE_FX
-        g.drawText (fr ("EFFETS DISPONIBLES  ·  glisse-les dans ta chaîne"), paletteTitle, juce::Justification::centredLeft, true);
-        g.drawText (fr ("TA CHAÎNE D'EFFETS  ·  le son passe de haut en bas"), chainTitle, juce::Justification::centredLeft, true);
+        g.drawText (headTitle (fr ("EFFETS DISPONIBLES  ·  glisse-les dans ta chaîne")), paletteTitle, juce::Justification::centredLeft, true);
+        g.drawText (headTitle (fr ("TA CHAÎNE D'EFFETS  ·  le son passe de haut en bas")), chainTitle, juce::Justification::centredLeft, true);
        #endif
 
-        auto zone = getLocalBounds().withTrimmedTop (chainTop - 6).reduced (0, 0);
+        auto zone = chainArea.isEmpty() ? getLocalBounds().withTrimmedTop (chainTop - 6) : chainArea;
         if (cards.isEmpty() || dropHighlight)
         {
             auto e = cards.isEmpty() ? zone.removeFromTop (140) : zone;
@@ -3846,21 +4354,79 @@ public:
 
     void resized() override
     {
+        chainArea = {};
+        if (ui::sidebar())
+        {
+            // V2 : la liste des effets en colonne à gauche, la chaîne prend toute la hauteur à droite
+            const int listW = 196;
+            paletteTitle = { 0, 0, listW, 22 };
+            int y = 30;
+            for (auto* t : tiles) { t->setBounds (0, y, listW, 32); y += 35; }
+            paletteBottom = y;
+            const int x = listW + 16, w = getWidth() - x;
+            chainTitle = { x, 0, w - 380, 22 };
+            randChain.setBounds (x + w - 370, -2, 180, 28);
+            width.setBounds (x + w - 180, -6, 80, 80);
+            out.setBounds (x + w - 90, -6, 80, 80);
+            chainTop = 80;
+            chainArea = { x, chainTop - 6, w, juce::jmax (140, getHeight() - chainTop) };
+            auto c = juce::Rectangle<int> (x, chainTop, w, 100000);
+            for (auto* card : cards) { card->setBounds (c.removeFromTop (cardH (card))); c.removeFromTop (8); }
+            return;
+        }
+        if (false)   // (V3 : pastilles abandonnées, on garde les tuiles)
+        {
+            // V3 : les effets en pastilles (icône + nom) qui s'enchaînent sur 2-3 lignes, la chaîne juste dessous
+            auto r = getLocalBounds();
+            width.setBounds (getWidth() - 150, 0, 72, 72);
+            out.setBounds (getWidth() - 74, 0, 72, 72);
+            auto pal = r.withTrimmedRight (160);
+            paletteTitle = pal.removeFromTop (20);
+            pal.removeFromTop (6);
+            int x = pal.getX(), y = pal.getY();
+            for (auto* t : tiles)
+            {
+                const int w = juce::GlyphArrangement::getStringWidthInt (uiFont (13.5f, juce::Font::bold), fr (fxs::def (t->getType()).name)) + 52;
+                if (x + w > pal.getRight()) { x = pal.getX(); y += 34; }
+                t->setBounds (x, y, w, 30);
+                x += w + 4;
+            }
+            paletteBottom = y + 30;
+            chainTitle = { 0, juce::jmax (paletteBottom, 76) + 12, getWidth(), 22 };
+            randChain.setBounds (chainTitle.withTrimmedLeft (chainTitle.getWidth() - 170).withSizeKeepingCentre (170, 26));
+            chainTop = chainTitle.getBottom() + 6;
+            chainArea = { 0, chainTop - 6, getWidth(), juce::jmax (140, getHeight() - chainTop) };
+            auto c = getLocalBounds().withTrimmedTop (chainTop);
+            for (auto* card : cards) { card->setBounds (c.removeFromTop (cardH (card))); c.removeFromTop (8); }
+            return;
+        }
         auto r = getLocalBounds();
         auto top = r.removeFromTop (24);
-        out.setBounds (getWidth() - 80, 0, 80, 92);
-        width.setBounds (getWidth() - 165, 0, 80, 92);
         paletteTitle = top.withTrimmedRight (180);
         r.removeFromTop (6);
-        const int cols = 7, gap = 6;
-        const int tw = (r.getWidth() - 175 - (cols - 1) * gap) / cols;
-        const int th = 88;   // assez haut pour lire la description de chaque effet
-        const int rowsN = (tiles.size() + cols - 1) / cols;
+        const int gap = 6;
+        // V3 : rangées égales (21 effets = 3 x 7), largeur et sortie en deux grandes barres verticales à droite
+        const int sideW = ui::flat() ? 150 : 175;
+        const int cols = ui::flat() ? (tiles.size() + 2) / 3 : (ui::level >= 3 ? juce::jlimit (7, 11, (r.getWidth() - 175) / 104) : 7);
+        const int tw = (r.getWidth() - sideW - (cols - 1) * gap) / juce::jmax (1, cols);
+        const int th = ui::flat() ? 84 : (ui::level >= 2 ? 64 : (ui::level >= 1 ? 76 : 88));   // nom + icône (la description est dans l'infobulle)
+        const int rowsN = (tiles.size() + cols - 1) / juce::jmax (1, cols);
         for (int i = 0; i < tiles.size(); ++i)
         {
             const int row = i / cols, col = i % cols;
-            const int extra = row == 0 ? 0 : 0;
-            tiles[i]->setBounds (r.getX() + col * (tw + gap) + extra, r.getY() + row * (th + gap), tw, th);
+            tiles[i]->setBounds (r.getX() + col * (tw + gap), r.getY() + row * (th + gap), tw, th);
+        }
+        if (ui::flat())
+        {
+            const int fh = rowsN * (th + gap) - gap;
+            const int fw = (sideW - 24) / 2;
+            width.setBounds (getWidth() - 2 * fw - 6, r.getY() - 2, fw, fh + 2);
+            out.setBounds (getWidth() - fw, r.getY() - 2, fw, fh + 2);
+        }
+        else
+        {
+            out.setBounds (getWidth() - 80, 0, 80, 92);
+            width.setBounds (getWidth() - 165, 0, 80, 92);
         }
         chainTitle = juce::Rectangle<int> (0, r.getY() + rowsN * (th + gap) + 8, getWidth(), 22);
         chainTop = chainTitle.getBottom() + 8;
@@ -3873,7 +4439,7 @@ private:
     void timerCallback() override
     {
         if (! isShowing()) return;
-        for (auto* tl : tiles) { tl->time += 1.0f / 30.0f; tl->repaint(); }
+        for (auto* tl : tiles) if (ui::level < 2 || ui::flat() || tl->isMouseOver()) { tl->time += 1.0f / 30.0f; tl->repaint(); }
         for (auto* c : cards) c->animate (1.0f / 30.0f);
     }
 
@@ -3915,7 +4481,8 @@ private:
     LabeledKnob out   { proc.apvts, "spcOut", "Sortie", Palette::dim, fr ("Volume final du plugin") };
     juce::OwnedArray<SlotCard> cards;
     std::array<int, fxs::numSlots> lastTypes {};
-    juce::Rectangle<int> paletteTitle, chainTitle;
+    juce::Rectangle<int> paletteTitle, chainTitle, chainArea;
+    int paletteBottom = 0;
     int repaintTick = 0, chainTop = 280, dropY = 0;
     std::set<int> openSlots { 0 };   // effets ouverts (plusieurs à la fois)
     juce::TextButton randChain { fr ("Chaîne au hasard") + juce::String::fromUTF8 ("  ▾") };
@@ -5141,6 +5708,7 @@ public:
         }
         type.setAlpha (cs.mode == 0 ? 1.0f : 0.4f);
         size.setAlpha (cs.mode == 0 ? 0.4f : 1.0f);
+        if (ui::flat() && sectionOpen[1] && (cs.mode == 0 ? 0 : 1) != lastMode) { resized(); repaint(); }
 
         // la progression suit la tonalité (transposée, les modifications sont gardées)
         if (proc.getKey() != proc.genSettings.key) { proc.transposeGuide (proc.getKey()); selectionChanged(); }
@@ -5197,13 +5765,14 @@ public:
     void paint (juce::Graphics& g) override
     {
         drawSection (g, 1, liveCard, fr ("JOUER EN DIRECT & ENREGISTRER  ·  accords auto, clavier d'ordinateur, rec"), fr ("joue des accords, au clavier, et enregistre"), Palette::pink);
-        if (sectionOpen[1])
+        if (sectionOpen[1] && ! ui::flat())
         {
             drawCard (g, displayCard, fr ("ACCORD JOUÉ"), Palette::pink);
             drawCard (g, feelCard, fr ("JEU"), Palette::pink);
         }
         drawSection (g, 0, guideCard, fr ("GUIDE DES ACCORDS  ·  maintiens pour écouter"), fr ("tous les accords de la gamme à écouter"), Palette::pink);
-        if (sectionOpen[1]) drawCard (g, kbCard, fr ("CLAVIER D'ORDINATEUR & ENREGISTREMENT"), Palette::lavender);
+        if (ui::flat()) drawSection (g, 2, editSecCard, fr ("MODIFIER UN ACCORD  ·  fondamentale, type, renversement"), fr ("clique une note du piano roll, puis change son accord ici"), Palette::mint);
+        if (sectionOpen[1] && ! ui::flat()) drawCard (g, kbCard, fr ("CLAVIER D'ORDINATEUR & ENREGISTREMENT"), Palette::lavender);
         if (sectionOpen[1])
         {
             g.setColour (Palette::text);
@@ -5242,8 +5811,20 @@ public:
             g.drawHorizontalLine ((int) bar.getBottom(), fr0.getX(), fr0.getRight());
         }
 
-        auto d = displayCard.reduced (16, 10).withTrimmedTop (20);
+        auto d = ui::flat() ? displayCard : displayCard.reduced (16, 10).withTrimmedTop (20);
         if (! sectionOpen[1]) {}
+        else if (ui::flat())
+        {
+            // V3 : l'accord joué en grand, ses notes à côté
+            g.setColour (chordText.isEmpty() ? Palette::dim : Palette::pink);
+            g.setFont (uiFont (chordText.isEmpty() ? 15.0f : 30.0f, juce::Font::bold));
+            const auto txt = chordText.isEmpty() ? fr ("Joue une note : l'accord s'affiche ici") : chordText;
+            const int tw = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), txt) + 16;
+            g.drawText (txt, d.removeFromLeft (tw), juce::Justification::centredLeft, true);
+            g.setColour (Palette::text.withAlpha (0.8f));
+            g.setFont (uiFont (15.0f));
+            g.drawText (notesText, d, juce::Justification::centredLeft, true);
+        }
         else if (chordText.isEmpty())
         {
             g.setColour (Palette::dim);
@@ -5294,7 +5875,7 @@ public:
         {
             g.setColour (Palette::dim);
             g.setFont (uiFont (12.5f));
-            g.drawFittedText (fr ("Clique une note : son accord se modifie ici"), head, juce::Justification::centredLeft, 1, 0.8f);
+            if (ui::level < 2) g.drawFittedText (fr ("Clique une note : son accord se modifie ici"), head, juce::Justification::centredLeft, 1, 0.8f);
         }
         g.setColour (Palette::dim);
         g.setFont (uiFont (11.0f, juce::Font::bold));
@@ -5302,7 +5883,7 @@ public:
         g.drawText (fr ("TYPE"), qualLabel, juce::Justification::centredLeft);
 
         g.setFont (uiFont (12.5f));
-        g.drawFittedText (fr ("Glisse une pastille directement dans FL Studio (playlist, piano roll ou channel rack), ou exporte les .mid dans le dossier."),
+        if (ui::level < 2) g.drawFittedText (fr ("Glisse une pastille directement dans FL Studio (playlist, piano roll ou channel rack), ou exporte les .mid dans le dossier."),
                           exportText, juce::Justification::topLeft, 2);
         for (int b = 0; b < 3; ++b) CardMover::paint (g, blockCard (b));
     }
@@ -5319,15 +5900,16 @@ public:
             else if (b == 1) layoutLiveBlock (r);
             else layoutGuideBlock (r);
         }
+        if (ui::flat()) { r.removeFromTop (gap); layoutEditSection (r); }
     }
 
     void layoutEditorBlock (juce::Rectangle<int>& r)
     {
         const int gap = 10;
         // générateur et piano roll dans le même bloc : on génère puis on retouche juste en dessous
-        genCard = r.removeFromTop (160);
+        genCard = r.removeFromTop (ui::flat() ? 214 : 160);
         layoutGenerator();
-        editorCard = r.removeFromTop (610);
+        editorCard = r.removeFromTop (ui::flat() ? 474 : 610);
         auto ed = editorCard.reduced (14, 6).withTrimmedTop (6);
         {
             // export vers FL directement sous le piano roll (pastilles à glisser + dossier)
@@ -5371,11 +5953,18 @@ public:
             resetNotes.setVisible (proc.notesEdited);
             ed.removeFromTop (6);
             roll.setVisible (true);
-            roll.setBounds (ed.removeFromTop (288));
+            roll.setBounds (ed.removeFromTop (ui::flat() ? 330 : 288));
         }
         emptyHint.setBounds ((roll.isVisible() ? roll.getBounds() : lane.getBounds()).withSizeKeepingCentre (560, 60));
         emptyHint.toFront (false);
         ed.removeFromTop (10);
+        if (ui::flat()) return;   // V3 : l édition d accord est tout en bas (section repliable)
+        layoutEditPanel (ed);
+    }
+
+    void layoutEditPanel (juce::Rectangle<int> ed)
+    {
+        const int gap = 10;
         editPanel = ed;
         auto ep = editPanel.reduced (14, 8);
         {
@@ -5409,9 +5998,91 @@ public:
 
     }
 
+    // V3 : jouer en direct, épuré — l'essentiel sur 2 lignes, l'accord joué en grand, le clavier et le rec en une ligne
+    void layoutLiveV3 (juce::Rectangle<int>& r)
+    {
+        const int gap = 10;
+        const juce::Rectangle<int> none;
+        for (juce::Component* c : std::initializer_list<juce::Component*> { &style, &reg, &kbKey, &kbScale, &cutToggle, &noOverlap }) c->setBounds (none);
+        kbHelp = none;
+        if (! sectionOpen[1])
+        {
+            liveCard = r.removeFromTop (collapsedH);
+            displayCard = feelCard = kbCard = none;
+            for (juce::Component* c : std::initializer_list<juce::Component*> { &chordOn, &mode, &key, &scale, &type, &size, &voicing,
+                                                                               &inversion, &strum, &humanize, &spice, &kbOff, &kbNotes, &kbChords, &kbLayout,
+                                                                               &kbOctDown, &kbOctUp, &recButton, &recQuant })
+                c->setBounds (none);
+            kbOctLabel = kbRecStatus = none;
+            sectionHeader[1] = liveCard;
+            return;
+        }
+        const bool fixed = proc.getChordSettings().mode == 0;
+        lastMode = fixed ? 0 : 1;
+        liveCard = r.removeFromTop (300);
+        sectionHeader[1] = liveCard.withHeight (32);
+        auto m = liveCard.reduced (14, 10).withTrimmedTop (28);
+        auto row1 = m.removeFromTop (40);
+        chordOn.setBounds (row1.removeFromLeft (230)); row1.removeFromLeft (gap);
+        mode.setBounds (row1.removeFromLeft (300).withSizeKeepingCentre (300, 34)); row1.removeFromLeft (gap * 2);
+        displayCard = row1;   // l'accord joué, écrit en grand
+        m.removeFromTop (10);
+        auto row2 = m.removeFromTop (50);
+        const int cw = (row2.getWidth() - 3 * gap) / 4;
+        key.setBounds (row2.removeFromLeft (cw)); row2.removeFromLeft (gap);
+        if (fixed) { type.setBounds (row2.removeFromLeft (cw * 2 + gap)); scale.setBounds (none); size.setBounds (none); }
+        else { scale.setBounds (row2.removeFromLeft (cw)); row2.removeFromLeft (gap); size.setBounds (row2.removeFromLeft (cw)); type.setBounds (none); }
+        row2.removeFromLeft (gap);
+        voicing.setBounds (row2);
+        m.removeFromTop (8);
+        auto row3 = m.removeFromTop (96);
+        feelCard = none;
+        const int kw = row3.getWidth() / 4;
+        for (auto* k : { &inversion, &strum, &humanize, &spice }) k->setBounds (row3.removeFromLeft (kw));
+        m.removeFromTop (8);
+        // clavier d'ordinateur + enregistrement sur une seule ligne
+        kbCard = none;
+        auto k1 = m.removeFromTop (36);
+        kbOff.setBounds (k1.removeFromLeft (110)); k1.removeFromLeft (4);
+        kbNotes.setBounds (k1.removeFromLeft (100)); k1.removeFromLeft (4);
+        kbChords.setBounds (k1.removeFromLeft (100)); k1.removeFromLeft (10);
+        kbOctDown.setBounds (k1.removeFromLeft (32));
+        kbOctLabel = k1.removeFromLeft (50);
+        kbOctUp.setBounds (k1.removeFromLeft (32)); k1.removeFromLeft (10);
+        kbLayout.setBounds (k1.removeFromLeft (110)); k1.removeFromLeft (16);
+        recButton.setBounds (k1.removeFromLeft (juce::jmin (150, k1.getWidth())));
+        k1.removeFromLeft (8);
+        recQuant.setBounds (k1.getWidth() >= 130 ? k1.removeFromLeft (juce::jmin (160, k1.getWidth())) : juce::Rectangle<int>());
+        k1.removeFromLeft (10);
+        kbRecStatus = k1;
+    }
+
+    // V3 : l'accord sélectionné se modifie dans une section repliable tout en bas
+    void layoutEditSection (juce::Rectangle<int>& r)
+    {
+        if (sectionOpen[2])
+        {
+            editSecCard = r.removeFromTop (226);
+            layoutEditPanel (editSecCard.reduced (2, 0).withTrimmedTop (34).withTrimmedBottom (4));
+        }
+        else
+        {
+            editSecCard = r.removeFromTop (collapsedH);
+            const juce::Rectangle<int> none;
+            for (juce::Component* c : std::initializer_list<juce::Component*> { &otherIdea, &buildChords, &quality, &inv, &octDown, &octUp, &del, &duplicate, &change })
+                c->setBounds (none);
+            resetNotes.setBounds (none);
+            for (auto* b : rootButtons) b->setBounds (none);
+            for (auto* b : qualityChips) b->setBounds (none);
+            editPanel = rootLabel = qualLabel = none;
+        }
+        sectionHeader[2] = sectionOpen[2] ? editSecCard.withHeight (32) : editSecCard;
+    }
+
     // --- sections repliables (moins utilisées)
     void layoutLiveBlock (juce::Rectangle<int>& r)
     {
+        if (ui::flat()) { layoutLiveV3 (r); return; }
         const int gap = 10;
         const juce::Rectangle<int> none;
         if (sectionOpen[1])
@@ -5489,7 +6160,7 @@ public:
                 c->setBounds (none);
             kbOctLabel = kbRecStatus = kbHelp = none;
         }
-        sectionHeader[2] = {};
+        if (! ui::flat()) sectionHeader[2] = {};
     }
 
     void layoutGuideBlock (juce::Rectangle<int>& r)
@@ -5521,6 +6192,41 @@ public:
 
     void layoutGenerator()
     {
+        if (ui::flat())
+        {
+            // V3 : 3 rangées aérées — réglages, puis parties + boutons d'action, puis les 2 grandes barres à remplir
+            if (! genSpice.isHFill()) { genSpice.makeHFill(); genVariety.makeHFill(); }
+            detachGen.setBounds (genCard.getRight() - 46, genCard.getY() + 8, 32, 26);
+            {
+                auto tr = juce::Rectangle<int> (genCard.getRight() - 46 - 8 - 380, genCard.getY() + 8, 380, 26);
+                tasteBtn.setBounds (tr.removeFromRight (140)); tr.removeFromRight (6);
+                dislikeBtn.setBounds (tr.removeFromRight (124)); tr.removeFromRight (6);
+                likeBtn.setBounds (tr);
+            }
+            auto gm = genCard.reduced (14, 10).withTrimmedTop (28);
+            auto row1 = gm.removeFromTop (48);
+            const int w1 = row1.getWidth() - 3 * 10;
+            mood.setBounds (row1.removeFromLeft (w1 * 24 / 100));   row1.removeFromLeft (10);
+            bars.setBounds (row1.removeFromLeft (w1 * 15 / 100));   row1.removeFromLeft (10);
+            rich.setBounds (row1.removeFromLeft (w1 * 17 / 100));   row1.removeFromLeft (10);
+            genReg.setBounds (row1.removeFromLeft (w1 * 15 / 100)); row1.removeFromLeft (14);
+            hostPlay.setBounds (row1.withTrimmedTop (14));
+            gm.removeFromTop (10);
+            auto row2 = gm.removeFromTop (38);
+            layChords.setBounds (row2.removeFromLeft (116)); row2.removeFromLeft (6);
+            layBass.setBounds (row2.removeFromLeft (100));   row2.removeFromLeft (6);
+            layArp.setBounds (row2.removeFromLeft (126));
+            row2.removeFromLeft (10);
+            listen.setBounds (row2.removeFromRight (100));   row2.removeFromRight (8);
+            generate.setBounds (row2.removeFromRight (200)); row2.removeFromRight (8);
+            surprise.setBounds (row2);
+            gm.removeFromTop (10);
+            auto row3 = gm.removeFromTop (42);
+            genSpice.setBounds (row3.removeFromLeft ((row3.getWidth() - 12) / 2));
+            row3.removeFromLeft (12);
+            genVariety.setBounds (row3);
+            return;
+        }
         const int gap = 10;
         detachGen.setBounds (genCard.getRight() - 46 - 60, genCard.getY() + 8, 32, 26);
         {
@@ -5544,6 +6250,20 @@ public:
         layChords.setBounds (left.removeFromLeft (115).withSizeKeepingCentre (115, 30));
         layBass.setBounds (left.removeFromLeft (105).withSizeKeepingCentre (105, 30));
         layArp.setBounds (left.withSizeKeepingCentre (115, 30));
+        if (ui::flat())
+        {
+            // V3 : « Hors gamme » et « Variété » en grandes barres à remplir qui occupent la place libre
+            if (! genSpice.isHFill()) { genSpice.makeHFill(); genVariety.makeHFill(); }
+            listen.setBounds (gr2.removeFromRight (110).withSizeKeepingCentre (110, 38));
+            gr2.removeFromRight (gap);
+            generate.setBounds (gr2.removeFromRight (190).withSizeKeepingCentre (190, 38));
+            gr2.removeFromRight (gap * 2);
+            const int fw = (gr2.getWidth() - gap) / 2;
+            genSpice.setBounds (gr2.removeFromLeft (fw).withSizeKeepingCentre (fw, 40));
+            gr2.removeFromLeft (gap);
+            genVariety.setBounds (gr2.withSizeKeepingCentre (gr2.getWidth(), 40));
+            return;
+        }
         genSpice.setBounds (gr2.removeFromLeft (100));
         genVariety.setBounds (gr2.removeFromLeft (100));
         listen.setBounds (gr2.removeFromRight (100).withSizeKeepingCentre (100, 34));
@@ -5559,6 +6279,9 @@ public:
     std::function<void()> onLayoutChanged;
     int layoutHeight() const
     {
+        if (ui::flat())
+            return 214 + 474 + 10 + (sectionOpen[1] ? 300 : collapsedH) + 10 + (sectionOpen[0] ? 250 : collapsedH)
+                 + 10 + (sectionOpen[2] ? 226 : collapsedH) + 16;
         return 160 + 610
              + 10 + (sectionOpen[1] ? 150 + 10 + 110 + 10 + 214 : collapsedH)
              + 10 + (sectionOpen[0] ? 250 : collapsedH) + 16;
@@ -5573,7 +6296,7 @@ public:
                 resized(); repaint();
                 return;
             }
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < 3; ++i)
             if (sectionHeader[(size_t) i].contains (e.getPosition()))
             {
                 sectionOpen[(size_t) i] = ! sectionOpen[(size_t) i];
@@ -5770,7 +6493,8 @@ public:
                      editNotesBtn { fr ("Éditer les notes") }, resetNotes { fr ("Revenir aux accords") },
                      buildChords { fr ("Accords autour de mes notes") }, otherIdea { fr ("Autre idée") },
                      kbOff { fr ("Désactivé") }, kbNotes { fr ("Notes") }, kbChords { fr ("Accords") },
-                     kbOctDown { juce::String::fromUTF8 ("−") }, kbOctUp { "+" }, recButton { fr ("●  Enregistrer") };
+                     kbOctDown { juce::String::fromUTF8 ("−") }, kbOctUp { "+" };
+    RecDot recButton { fr ("●  Enregistrer") };
     juce::ComboBox kbLayout, recQuant;
     ParamToggle cutToggle { proc.apvts, "cutMode", fr ("Cut : un accord coupe le précédent"), Palette::lavender,
                             fr ("Comme le Cut de FL Studio : quand tu joues un nouvel accord, le précédent s'arrête") };
@@ -5854,6 +6578,8 @@ private:
     int lastKey = -1, lastScale = -1, lastSize = -1, lastVoicing = -1, lastLiveVersion = -1, lastGuideVersion = -1;
     juce::String chordText, notesText;
     juce::StringArray progLines;
+    juce::Rectangle<int> editSecCard;
+    int lastMode = -1;
     juce::Rectangle<int> liveCard, displayCard, feelCard, guideCard, progArea, inLabel, outLabel, genCard, editorCard, editPanel,
                          rootLabel, qualLabel, exportCard, exportText;
 };
@@ -6070,6 +6796,7 @@ public:
     {
         seq.repaint();
         if (viz.isShowing()) viz.repaint();
+        if (ui::flat() && body.isShowing()) body.repaint (mainCard.withHeight (44));   // escalier animé
         if (sideStrip != nullptr && sideStrip->isVisible() && sideTick) sideTick();
     }
 
@@ -6104,9 +6831,35 @@ public:
         if (moreOpen) drawCard (g, moreCard, fr ("PLUS D'OPTIONS"), Palette::lavender);
         drawCard (g, seqCard, fr ("MOTIF"), Palette::lavender);   // (le texte long passait sous les boutons)
         drawCard (g, vizCard, fr ("EN DIRECT  ·  les notes de l'arpège"), Palette::lavender);
+        if (ui::flat())
+        {
+            // V3 : un peu de relief et de vie — reflet de couleur en haut des cases, escalier qui monte au pas de l'arpège
+            for (auto card : { mainCard, seqCard, vizCard })
+            {
+                if (card.isEmpty()) continue;
+                const auto cf = card.toFloat();
+                g.setGradientFill (juce::ColourGradient (Palette::lavender.withAlpha (0.13f), cf.getX(), cf.getY(), Palette::pink.withAlpha (0.0f), cf.getX(), cf.getY() + 80.0f, false));
+                g.fillRoundedRectangle (cf.withHeight (juce::jmin (80.0f, cf.getHeight())), 6.0f);
+            }
+            const bool on = proc.getParam ("arpOn") > 0.5f;
+            const int cur = proc.arpeggiator.currentStep.load();
+            auto st = mainCard.toFloat().reduced (14.0f, 10.0f).removeFromTop (22.0f);
+            for (int k = 0; k < 8; ++k)
+            {
+                const bool lit = on && ((cur % 8) + 8) % 8 == k;
+                const float h = 5.0f + k * 2.2f;
+                auto b = juce::Rectangle<float> (st.getRight() - (8 - k) * 13.0f, st.getBottom() - h, 9.0f, h);
+                g.setColour (lit ? Palette::pink : Palette::lavender.withAlpha (on ? 0.55f : 0.22f));
+                g.fillRoundedRectangle (b, 2.0f);
+                if (lit) { g.setColour (Palette::pink.withAlpha (0.3f)); g.fillRoundedRectangle (b.expanded (3.0f), 4.0f); }
+            }
+            g.setColour (on ? Palette::mint : Palette::dim);
+            g.setFont (uiFont (14.0f, juce::Font::bold));
+            g.drawText (on ? fr ("EN MARCHE") : fr ("ARRÊTÉ"), st.withTrimmedRight (8 * 13.0f + 10.0f), juce::Justification::centredRight);
+        }
         g.setColour (Palette::dim);
         g.setFont (uiFont (12.0f));
-        g.drawFittedText (fr ("Motif : hauteur de barre = vélocité, double-clic = pas actif / silence.  "
+        if (ui::level < 2) g.drawFittedText (fr ("Motif : hauteur de barre = vélocité, double-clic = pas actif / silence.  "
                               "Avec plusieurs couches (onglet Son) en mode « Une note = une couche », chaque note de l'accord arpégé "
                               "joue son propre son.  Humanisation = accents et imprécisions naturelles.  Liberté = le plugin improvise un peu.  "
                               "Les cases se déplacent : glisse une case par son titre (ou clic droit sur le titre)."),
@@ -6172,8 +6925,8 @@ public:
         m.removeFromTop (8);
         auto row3 = m;
         auto toggles = row3.removeFromRight (200);
-        latch.setBounds (toggles.removeFromTop (toggles.getHeight() / 2).withSizeKeepingCentre (200, 26));
-        snap.setBounds (toggles.withSizeKeepingCentre (200, 26));
+        latch.setBounds (toggles.removeFromTop (toggles.getHeight() / 2).withSizeKeepingCentre (ui::flat() ? juce::jmin (220, toggles.getWidth()) : 200, ui::flat() ? 38 : 26));
+        snap.setBounds (toggles.withSizeKeepingCentre (ui::flat() ? juce::jmin (220, toggles.getWidth()) : 200, ui::flat() ? 38 : 26));
         const int w = row3.getWidth() / 7;
         for (auto* k : { &octaves, &gate, &swing, &repeat, &steps, &human, &freedom }) k->setBounds (row3.removeFromLeft (w));
         return;
@@ -6315,7 +7068,6 @@ public:
         mine.sort();
         for (int i = 0; i < juce::jmin (300, mine.size()); ++i) mineM.addItem (1000 + i, mine[i].getFileNameWithoutExtension());
         m.addSectionHeader (fr ("Presets rangés dans ta banque de sons"));
-        m.addSubMenu (fr ("Presets prêts à jouer"), factoryM, factoryM.getNumItems() > 0);
         m.addSubMenu (fr ("Mes presets"), mineM, mineM.getNumItems() > 0);
         m.addSeparator();
         m.addItem (900, fr ("Sauver mon preset…"));
@@ -6440,7 +7192,7 @@ private:
 class ToolsContent : public juce::Component
 {
 public:
-    static constexpr int contentHeight = 380 + SlicerCard::preferredHeight;
+    static inline const int contentHeight = (ui::level >= 2 ? 190 : 380) + SlicerCard::preferredHeight;   // interface optimisée : cartes tempo / tonalité plus basses
 
     explicit ToolsContent (VariantProcessor& p) : proc (p)
     {
@@ -6498,10 +7250,23 @@ public:
         auto t = tempoCard.reduced (18, 12).withTrimmedTop (24);
         g.setColour (Palette::text);
         g.setFont (uiFont (40.0f, juce::Font::bold));
-        g.drawText (r.bpm > 0 ? juce::String (r.bpm, r.bpm == std::round (r.bpm) ? 0 : 1) : juce::String::fromUTF8 ("–"), t.removeFromTop (52), juce::Justification::centredLeft);
-        g.setColour (Palette::dim);
-        g.setFont (uiFont (14.0f));
-        g.drawText ("BPM", t.removeFromTop (20), juce::Justification::centredLeft);
+        const juce::String bpmTxt = r.bpm > 0 ? juce::String (r.bpm, r.bpm == std::round (r.bpm) ? 0 : 1) : juce::String::fromUTF8 ("–");
+        if (ui::level >= 2)   // carte compacte : « 128 BPM » sur une ligne
+        {
+            auto line = t.removeFromTop (44);
+            const int nw = juce::GlyphArrangement::getStringWidthInt (uiFont (40.0f, juce::Font::bold), bpmTxt) + 10;
+            g.drawText (bpmTxt, line.removeFromLeft (nw), juce::Justification::centredLeft);
+            g.setColour (Palette::dim);
+            g.setFont (uiFont (14.0f));
+            g.drawText ("BPM", line.withTrimmedTop (12), juce::Justification::centredLeft);
+        }
+        else
+        {
+            g.drawText (bpmTxt, t.removeFromTop (52), juce::Justification::centredLeft);
+            g.setColour (Palette::dim);
+            g.setFont (uiFont (14.0f));
+            g.drawText ("BPM", t.removeFromTop (20), juce::Justification::centredLeft);
+        }
         if (r.bpm > 0)
         {
             auto bar = t.removeFromTop (22).withTrimmedTop (8).withWidth (160).toFloat();
@@ -6518,7 +7283,8 @@ public:
         auto k = keyCard.reduced (18, 12).withTrimmedTop (24);
         g.setColour (Palette::text);
         g.setFont (uiFont (34.0f, juce::Font::bold));
-        g.drawText (r.keys.empty() ? juce::String::fromUTF8 ("–") : keyName (r.keys[0]), k.removeFromTop (52), juce::Justification::centredLeft);
+        g.drawText (r.keys.empty() ? juce::String::fromUTF8 ("–") : keyName (r.keys[0]), k.removeFromTop (ui::level >= 2 ? 44 : 52), juce::Justification::centredLeft);
+        if (ui::level >= 2) k.removeFromBottom (36);   // place du bouton « Appliquer » (en bas de la carte)
         if (r.keys.size() > 1)
         {
             g.setColour (Palette::dim);
@@ -6530,6 +7296,30 @@ public:
 
     void resized() override
     {
+        if (ui::level >= 2)
+        {
+            // V2 / V3 : sample, tempo et tonalité sur une seule rangée (le résultat de l'analyse à côté du son), le slicer dessous
+            auto r = getLocalBounds();
+            auto row = r.removeFromTop (156);
+            sourceCard = row.removeFromLeft (row.getWidth() * 50 / 100);
+            row.removeFromLeft (12);
+            tempoCard = row.removeFromLeft ((row.getWidth() - 12) * 42 / 100);
+            row.removeFromLeft (12);
+            keyCard = row;
+            auto s = sourceCard.reduced (14, 10).withTrimmedTop (24);
+            auto right = s.removeFromRight (juce::jmin (180, s.getWidth() / 2));
+            drop.setBounds (s.withTrimmedRight (10));
+            infoArea = right.removeFromTop (28);
+            right.removeFromTop (4);
+            layerBox.setBounds (right.removeFromTop (30));
+            right.removeFromTop (6);
+            analyseLayer.setBounds (right.removeFromTop (32));
+            applyKey.setBounds (keyCard.reduced (14, 12).removeFromBottom (32));
+            for (auto& a : arrows) a.setVisible (false);
+            r.removeFromTop (12);
+            slicerCard.setBounds (r.removeFromTop (SlicerCard::preferredHeight));
+            return;
+        }
         auto r = getLocalBounds();
         const auto& order = CardMover::order ("toolsOrder", 3);
         for (int bi = 0; bi < 3; ++bi)   // cartes déplaçables avec les flèches ▲ ▼ (ordre mémorisé)
@@ -6538,7 +7328,7 @@ public:
             const int b = order[(size_t) bi];
             if (b == 0)
             {
-                sourceCard = r.removeFromTop (170);
+                sourceCard = r.removeFromTop (ui::level >= 2 ? 150 : 170);
                 auto s = sourceCard.reduced (16, 12).withTrimmedTop (24);
                 auto right = s.removeFromRight (260);
                 drop.setBounds (s.withTrimmedRight (14));
@@ -6551,11 +7341,12 @@ public:
             }
             else if (b == 1)
             {
-                auto row = r.removeFromTop (170);
+                auto row = r.removeFromTop (ui::level >= 2 ? 110 : 170);
                 tempoCard = row.removeFromLeft ((row.getWidth() - 12) / 2);
                 row.removeFromLeft (12);
                 keyCard = row;
-                applyKey.setBounds (keyCard.reduced (18, 14).removeFromBottom (36).removeFromLeft (230));
+                applyKey.setBounds (ui::level >= 2 ? keyCard.reduced (18, 14).removeFromBottom (36).removeFromRight (210)
+                                                   : keyCard.reduced (18, 14).removeFromBottom (36).removeFromLeft (230));
                 arrows[1].place (keyCard);
             }
             else
@@ -6610,7 +7401,7 @@ public:
     }
 
     // 0 = désactivés, 1 = discrets (l'ancien mode normal), 2 = normaux (plus forts, défaut)
-    static int& intensity() { static int v = library::settings().getIntValue ("fxVisuals2", 2); return v; }
+    static int& intensity() { static int v = library::settings().getIntValue ("fxVisuals3", ui::level >= 3 ? 0 : 1); return v; }
     static float power() { return intensity() == 0 ? 0.0f : (intensity() == 1 ? 1.0f : 1.7f); }
 
     void burst (int type, int count = 40)

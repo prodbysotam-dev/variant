@@ -5,6 +5,10 @@
 
 namespace synthui
 {
+    // V3 : synthé en mode « Simple » (l essentiel, gros potards) ou « Avancé » (tout) — mémorisé
+    inline bool& simpleMode() { static bool s = ui::flat() && library::settings().getBoolValue ("synthSimple", true); return s; }
+    inline bool simple() { return ui::flat() && simpleMode(); }
+
     // destination de modulation d'un réglage (pour « Moduler avec… » au clic droit)
     inline int dstFor (int param)
     {
@@ -84,13 +88,32 @@ namespace synthui
         void resized() override
         {
             auto r = getLocalBounds();
+            if (hfader)
+            {
+                label.setBounds (r.removeFromLeft (juce::jmin (78, r.getWidth() * 2 / 5)));
+                slider.setBounds (r);
+                return;
+            }
             label.setBounds (r.removeFromBottom (15));
             slider.setBounds (r);
         }
 
+        // fader horizontal compact (réglages secondaires : octave, finesse, phase…) : nom à gauche, valeur à droite
+        void makeHFader()
+        {
+            hfader = true;
+            slider.setSliderStyle (juce::Slider::LinearHorizontal);
+            slider.getProperties().set ("fader", true);
+            label.setJustificationType (juce::Justification::centredLeft);
+            label.setFont (uiFont (12.5f));
+            slider.onValueChange = [this] { eng.patch.set (index, (float) slider.getValue()); if (onChange) onChange(); };
+            resized();
+        }
+        bool hfader = false;
+
         void paintOverChildren (juce::Graphics& g) override
         {
-            if (std::abs (shownMod) < 1.0e-4f) return;
+            if (std::abs (shownMod) < 1.0e-4f || hfader) return;
             // anneau de modulation (comme Serum) : jusqu'où le réglage bouge
             auto b = slider.getBounds().toFloat();
             const float d = juce::jmin (b.getWidth(), b.getHeight()) - 2.0f;
@@ -337,6 +360,36 @@ namespace synthui
             prev.setBounds (top.removeFromRight (24)); top.removeFromRight (4);
             tableBtn.setBounds (top);
             r.removeFromTop (4);
+            for (auto* k : { &blend, &width, &oct, &semi, &fine, &pan, &warp, &phase, &rand }) k->setVisible (! simple());
+            if (simple())   // mode simple : la table en grand + 4 gros potards
+            {
+                auto kr = r.removeFromBottom (juce::jmin (96, r.getHeight() / 3));
+                view.setBounds (r.withTrimmedBottom (6));
+                const int w = kr.getWidth() / 4;
+                for (auto* k : { &pos, &uni, &det, &level }) k->setBounds (kr.removeFromLeft (w));
+                return;
+            }
+            if (ui::flat())   // V3 : réglages principaux en potards, secondaires en faders horizontaux
+            {
+                // réglages principaux en potards, les secondaires en faders compacts sur 2 colonnes
+                if (! oct.hfader) for (auto* k : { &oct, &semi, &fine, &pan, &warp, &phase, &rand }) k->makeHFader();
+                const int rows = 4, rh = 19;
+                view.setBounds (r.removeFromTop (r.getHeight() - 60 - rows * rh - 8));
+                r.removeFromTop (4);
+                auto row1 = r.removeFromTop (60);
+                const int w1 = row1.getWidth() / 6;
+                for (auto* k : { &pos, &uni, &det, &blend, &width, &level }) k->setBounds (row1.removeFromLeft (w1));
+                r.removeFromTop (4);
+                auto grid = r.removeFromTop (rows * rh);
+                const int cw = grid.getWidth() / 2;
+                int i = 0;
+                for (auto* k : { &oct, &semi, &fine, &pan, &warp, &phase, &rand })
+                {
+                    k->setBounds (grid.getX() + (i / rows) * cw + (i / rows) * 6, grid.getY() + (i % rows) * rh, cw - 6, rh);
+                    ++i;
+                }
+                return;
+            }
             view.setBounds (r.removeFromTop (r.getHeight() - 2 * 58 - 6));
             r.removeFromTop (4);
             auto row1 = r.removeFromTop (58);
@@ -533,7 +586,7 @@ namespace synthui
             if (hover || drag)
             {
                 g.setColour (Palette::dim); g.setFont (uiFont (11.0f));
-                g.drawText (fr ("glisse : fréquence / résonance · molette : drive"), c.reduced (8.0f, 4.0f), juce::Justification::bottomLeft);
+                if (ui::level < 2) g.drawText (fr ("glisse : fréquence / résonance · molette : drive"), c.reduced (8.0f, 4.0f), juce::Justification::bottomLeft);
             }
         }
         void mouseMove (const juce::MouseEvent& e) override { const bool h = curve.toFloat().contains (e.position); if (h != hover) { hover = h; repaint (curve); } setMouseCursor (h ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor); }
@@ -559,8 +612,10 @@ namespace synthui
             auto top = r.removeFromTop (24);
             on.setBounds (top.removeFromLeft (84)); type.setBounds (top.reduced (0, 1));
             r.removeFromTop (6);
-            auto knobsRow = r.removeFromBottom (60);
+            auto knobsRow = r.removeFromBottom (simple() ? 96 : 60);
             curve = r.reduced (0, 2);
+            key.setVisible (! simple()); mix.setVisible (! simple());
+            if (simple()) { const int w3 = knobsRow.getWidth() / 3; for (auto* k : { &cutoff, &res, &drive }) k->setBounds (knobsRow.removeFromLeft (w3)); return; }
             const int w = knobsRow.getWidth() / 5;
             for (auto* k : { &cutoff, &res, &drive, &key, &mix }) k->setBounds (knobsRow.removeFromLeft (w));
         }
@@ -614,7 +669,7 @@ namespace synthui
         void refresh() { for (auto* k : knobs) k->refresh(); repaint (graph); }
         void paint (juce::Graphics& g) override
         {
-            drawCard (g, getLocalBounds(), {}, Palette::mint);
+            drawCard (g, getLocalBounds(), simple() ? fr ("ENVELOPPE") : juce::String(), Palette::mint);
             auto c = graph.toFloat();
             g.setColour (Palette::bg.withAlpha (0.55f)); g.fillRoundedRectangle (c, 8.0f);
             const int base = wt::E1_A + cur * 4;
@@ -679,9 +734,10 @@ namespace synthui
             auto r = getLocalBounds().reduced (10, 8);
             auto top = r.removeFromTop (24);
             const int tw = top.getWidth() / 3;
-            for (auto* t : tabs) t->setBounds (top.removeFromLeft (tw).reduced (1, 0));
-            r.removeFromTop (6);
-            auto kr = r.removeFromBottom (60);
+            for (auto* t : tabs) { t->setBounds (top.removeFromLeft (tw).reduced (1, 0)); t->setVisible (! simple()); }
+            if (simple() && cur != 0) { tabs[0]->setToggleState (true, juce::dontSendNotification); show (0); }
+            r.removeFromTop (simple() ? 0 : 6);
+            auto kr = r.removeFromBottom (simple() ? 96 : 60);
             graph = r.reduced (0, 2);
             for (int i = 0; i < 3; ++i)
             {
@@ -777,7 +833,7 @@ namespace synthui
             const float rate = eng.patch.get (wt::L1_Rate + cur * 4);
             g.drawText (sync ? wt::lfoSyncNames()[(int) std::round (rate * 11.0f)] : juce::String (wt::lfoHz (rate), 2) + " Hz", c.reduced (8.0f, 4.0f), juce::Justification::topRight);
             if (hover || dragging)
-                g.drawText (fr ("glisse : vitesse · clic : forme suivante"), c.reduced (8.0f, 4.0f), juce::Justification::bottomLeft);
+                if (ui::level < 2) g.drawText (fr ("glisse : vitesse · clic : forme suivante"), c.reduced (8.0f, 4.0f), juce::Justification::bottomLeft);
         }
         void mouseMove (const juce::MouseEvent& e) override { const bool h = graph.toFloat().contains (e.position); if (h != hover) { hover = h; repaint (graph); } setMouseCursor (h ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor); }
         void mouseExit (const juce::MouseEvent&) override { hover = false; repaint (graph); }
@@ -916,17 +972,23 @@ namespace synthui
         void paint (juce::Graphics& g) override
         {
             drawCard (g, voiceCard, fr ("JEU"), Palette::peach);
-            drawCard (g, macroCard, fr ("MACROS"), Palette::blue);
+            if (! macroCard.isEmpty()) drawCard (g, macroCard, fr ("MACROS"), Palette::blue);
         }
         void resized() override
         {
             auto r = getLocalBounds();
-            voiceCard = r.removeFromTop ((r.getHeight() - 8) * 55 / 100);
-            r.removeFromTop (8);
-            macroCard = r;
+            for (auto* k : { &m1, &m2, &m3, &m4 }) k->setVisible (! simple());
+            if (simple()) { voiceCard = r; macroCard = {}; }
+            else
+            {
+                voiceCard = r.removeFromTop ((r.getHeight() - 8) * 55 / 100);
+                r.removeFromTop (8);
+                macroCard = r;
+            }
             auto v = voiceCard.reduced (10, 8).withTrimmedTop (24);
-            mono.setBounds (v.removeFromTop (24));
-            v.removeFromTop (4);
+            mono.setBounds (v.removeFromTop (simple() ? 30 : 24));
+            v.removeFromTop (simple() ? 10 : 4);
+            if (simple()) v = v.withSizeKeepingCentre (v.getWidth(), juce::jmin (v.getHeight(), 100));
             const int w = v.getWidth() / 5;
             for (auto* k : { &volume, &voices, &glide, &bendR, &vel }) k->setBounds (v.removeFromLeft (w));
             auto m = macroCard.reduced (10, 8).withTrimmedTop (22);
@@ -986,8 +1048,28 @@ namespace synthui
             hint.setFont (uiFont (12.0f));
             hint.setColour (juce::Label::textColourId, Palette::dim);
             hint.setText (fr ("Clic droit sur un bouton = « Moduler avec » un LFO, une enveloppe, une macro… · glisse sur une table pour changer sa position · dépose un .wav sur une table"), juce::dontSendNotification);
+            for (auto* b : { &modeSimple, &modeAdv })
+            {
+                addChildComponent (b);
+                b->setClickingTogglesState (false);
+                b->setColour (juce::TextButton::buttonOnColourId, Palette::mint);
+            }
+            modeSimple.setTooltip (fr ("Mode simple : l'essentiel pour créer vite (oscillateur, filtre, enveloppe, jeu)"));
+            modeAdv.setTooltip (fr ("Mode avancé : tout le synthé (2e oscillateur, sub, bruit, LFO, matrice de modulation, macros)"));
+            modeSimple.onClick = [this] { setSimple (true); };
+            modeAdv.onClick = [this] { setSimple (false); };
             refreshPresets();
             refreshOn();
+        }
+        void setSimple (bool s)
+        {
+            simpleMode() = s;
+            library::settings().setValue ("synthSimple", s);
+            library::settings().saveIfNeeded();
+            for (juce::Component* c : { (juce::Component*) &oscA, (juce::Component*) &filter, (juce::Component*) &envs, (juce::Component*) &global }) c->resized();
+            resized(); repaint();
+            oscA.repaint(); filter.repaint(); envs.repaint(); global.repaint();
+            if (onLayoutChanged) onLayoutChanged();
         }
 
         void tick()
@@ -1010,11 +1092,50 @@ namespace synthui
 
         void resized() override
         {
+            if (ui::flat())
+            {
+                for (auto* b : { &modeSimple, &modeAdv }) b->setVisible (true);
+                modeSimple.setToggleState (simple(), juce::dontSendNotification);
+                modeAdv.setToggleState (! simple(), juce::dontSendNotification);
+            }
+            if (simple())
+            {
+                // mode simple : l'essentiel pour créer vite — oscillateur, filtre, enveloppe, jeu (le reste est dans « Avancé »)
+                auto r = getLocalBounds().reduced (2, 0);
+                barArea = r.removeFromTop (48);
+                auto b = barArea.reduced (8, 7);
+                modeAdv.setBounds (b.removeFromRight (96)); b.removeFromRight (2);
+                modeSimple.setBounds (b.removeFromRight (88)); b.removeFromRight (12);
+                onBtn.setBounds (b.removeFromLeft (118)); b.removeFromLeft (4);
+                soloBtn.setBounds (b.removeFromLeft (52)); b.removeFromLeft (8);
+                randP.setBounds (b.removeFromRight (80)); b.removeFromRight (4);
+                saveP.setBounds (b.removeFromRight (84)); b.removeFromRight (6);
+                prevP.setBounds (b.removeFromLeft (26)); b.removeFromLeft (2);
+                nextP.setBounds (b.removeFromRight (26)); b.removeFromRight (2);
+                presetBox.setBounds (b);
+
+                initP.setVisible (false); folderP.setVisible (false);
+                mixKnob.setBounds ({}); mixLabel = {};   // le volume est dans la carte Jeu
+                for (juce::Component* c : { (juce::Component*) &oscB, (juce::Component*) &subNoise, (juce::Component*) &lfos, (juce::Component*) &matrix, (juce::Component*) &hint })
+                    c->setVisible (false);
+                r.removeFromTop (10);
+                auto row1 = r.removeFromTop (340);
+                oscA.setBounds (row1.removeFromLeft ((row1.getWidth() - 10) * 58 / 100)); row1.removeFromLeft (10);
+                filter.setBounds (row1);
+                r.removeFromTop (10);
+                auto row2 = r.removeFromTop (250);
+                envs.setBounds (row2.removeFromLeft ((row2.getWidth() - 10) / 2)); row2.removeFromLeft (10);
+                global.setBounds (row2);
+                return;
+            }
+            for (juce::Component* c : { (juce::Component*) &oscB, (juce::Component*) &subNoise, (juce::Component*) &lfos, (juce::Component*) &matrix, (juce::Component*) &initP, (juce::Component*) &folderP })
+                c->setVisible (true);
             auto r = getLocalBounds().reduced (2, 0);
             barArea = r.removeFromTop (44);
             {
                 auto b = barArea.reduced (8, 7);
                 const bool narrow = b.getWidth() < 760;
+                if (ui::flat()) { modeAdv.setBounds (b.removeFromRight (96)); b.removeFromRight (2); modeSimple.setBounds (b.removeFromRight (88)); b.removeFromRight (8); }
                 // (fenêtre étroite, à côté des effets rapides : boutons plus serrés pour garder de la place au volume)
                 onBtn.setBounds (b.removeFromLeft (narrow ? 114 : 150)); b.removeFromLeft (4);
                 soloBtn.setBounds (b.removeFromLeft (narrow ? 46 : 52)); b.removeFromLeft (narrow ? 4 : 8);
@@ -1049,7 +1170,8 @@ namespace synthui
             matrix.setBounds (row3.removeFromLeft (row3.getWidth() * 58 / 100)); row3.removeFromLeft (8);
             global.setBounds (row3);
             r.removeFromTop (6);
-            hint.setBounds (r.removeFromTop (22));
+            hint.setVisible (ui::level < 2);   // interface optimisée : l astuce est dans les infobulles
+            if (ui::level < 2) hint.setBounds (r.removeFromTop (22));
         }
 
     private:
@@ -1059,6 +1181,11 @@ namespace synthui
         juce::TextButton soloBtn { fr ("Seul") };
         KnobSlider mixKnob;
         juce::ComboBox presetBox;
+        juce::TextButton modeSimple { fr ("Simple") }, modeAdv { fr ("Avancé") };
+    public:
+        std::function<void()> onLayoutChanged;
+        int neededHeight() const { return simple() ? 48 + 10 + 340 + 10 + 250 + 16 : contentHeight; }
+    private:
         juce::TextButton prevP { "<" }, nextP { ">" }, saveP { fr ("Enregistrer") }, initP { "Init" }, randP { fr ("Hasard") }, folderP { juce::String::fromUTF8 ("…") };
         OscPanel oscA, oscB;
         SubNoisePanel subNoise;
@@ -1422,15 +1549,16 @@ namespace synthui
     class SynthPage : public juce::Component
     {
     public:
-        explicit SynthPage (VariantProcessor& p) : content (p), scroller (content, SynthContent::contentHeight), strip (p)
+        explicit SynthPage (VariantProcessor& p) : content (p), scroller (content, content.neededHeight()), strip (p)
         {
+            content.onLayoutChanged = [this] { scroller.setContentHeight (content.neededHeight()); };
             addAndMakeVisible (scroller);
             addAndMakeVisible (strip);
         }
         void resized() override
         {
             auto r = getLocalBounds();
-            if (r.getWidth() >= 820) { strip.setBounds (r.removeFromRight (r.getWidth() >= 1040 ? FxStrip::width : 150)); r.removeFromRight (8); strip.setVisible (true); }
+            if (r.getWidth() >= 820 && ui::level < 2) { strip.setBounds (r.removeFromRight (r.getWidth() >= 1040 ? FxStrip::width : 150)); r.removeFromRight (8); strip.setVisible (true); }
             else strip.setVisible (false);
             scroller.setBounds (r);
         }

@@ -1,5 +1,6 @@
 ﻿#include "PluginEditor.h"
 static juce::Image themePreview (int index);   // aperçu d'un thème (liste des thèmes)
+static void dumpThemeRows (const juce::File& dir, int current);   // outil de dev : lignes de la liste des thèmes en images
 #include "SoundFont.h"
 #include <map>
 
@@ -8,6 +9,10 @@ static juce::Image themePreview (int index);   // aperçu d'un thème (liste des
 #if JUCE_WINDOWS
 extern "C" __declspec(dllimport) short __stdcall VkKeyScanW (wchar_t ch);
 extern "C" __declspec(dllimport) short __stdcall GetAsyncKeyState (int vKey);
+extern "C" __declspec(dllimport) unsigned int __stdcall MapVirtualKeyW (unsigned int uCode, unsigned int uMapType);
+ #ifndef MAPVK_VSC_TO_VK_EX
+  #define MAPVK_VSC_TO_VK_EX 3
+ #endif
 #endif
 
 static int keyVk (const juce::KeyPress& k)
@@ -337,7 +342,7 @@ void WaveformView::paint (juce::Graphics& g)
 
         g.setColour (Palette::dim);
         g.setFont (uiFont (12.0f));
-        g.drawText (fr ("ou clique pour parcourir  ·  WAV  AIFF  FLAC  MP3  OGG  SF2 (SoundFont)"),
+        if (ui::level < 3) g.drawText (fr ("ou clique pour parcourir  ·  WAV  AIFF  FLAC  MP3  OGG  SF2 (SoundFont)"),
                     b.withTrimmedTop (b.getHeight() * 0.5f + 28.0f).removeFromTop (18.0f),
                     juce::Justification::centred);
         return;
@@ -465,11 +470,14 @@ VariantEditor::VariantEditor (VariantProcessor& p)
     auto& st = library::settings();
     i18n::current().store (st.getIntValue ("language", i18n::systemDefault()));
     if (st.containsKey ("theme")) proc.themeIndex = st.getIntValue ("theme", proc.themeIndex);
+    if (telemetry::devEnv ("VARIANT_THEME", {}).isNotEmpty()) proc.themeIndex = telemetry::devEnv ("VARIANT_THEME", "0").getIntValue();   // outil de dev : captures par thème
     uiScale = (float) st.getDoubleValue ("uiScale", 1.25);
     {
         auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
-        if (d != nullptr) uiScale = juce::jmin (uiScale, (float) (d->userArea.getHeight() - 60) / (float) baseH);
+        if (d != nullptr) uiScale = juce::jmin (uiScale, (float) (d->userArea.getHeight() - 60) / (float) minLogH);
         uiScale = juce::jlimit (0.8f, 2.0f, uiScale);
+        logW = juce::jlimit (minLogW, 2600, st.getIntValue (sizeKey ("uiW"), defLogW()));
+        logH = juce::jlimit (minLogH, 1600, st.getIntValue (sizeKey ("uiH"), defLogH()));
     }
 
     themes::apply (proc.themeIndex);
@@ -478,12 +486,40 @@ VariantEditor::VariantEditor (VariantProcessor& p)
     setLookAndFeel (&lnf);
     addAndMakeVisible (root);
     root.addMouseListener (&touch, true);
+    // logo V : survol ou clic = petit panneau (Variant, designed by @prodbysotam, Instagram / Spotify / Telegram)
+    root.addAndMakeVisible (logoHot);
+    root.addChildComponent (aboutPanel);
+    logoHot.onHover = [this] { if (! aboutPanel.isVisible()) showAbout (false); };
+    logoHot.onClick = [this] { if (aboutPanel.isVisible() && aboutPanel.pinned) { aboutPanel.pinned = false; aboutPanel.setVisible (false); } else showAbout (true); };
+    aboutPanel.overLogo = [this] { return logoHot.isMouseOver(); };
+    // un clic n importe où dans le plugin lui donne le clavier (plus besoin de cliquer la barre de titre de FL)
+    touch.onDown = [this] (const juce::MouseEvent& e)
+    {
+        auto* c = e.originalComponent;
+        if (dynamic_cast<juce::TextEditor*> (c) != nullptr) return;
+        if (libraryPanel != nullptr && libraryPanel->isParentOf (c)) return;
+        if (auto* p = getPeer()) if (! p->isFocused()) p->grabFocus();
+        juce::Component::SafePointer<VariantEditor> s (this);
+        juce::MessageManager::callAsync ([s]
+        {
+            if (s == nullptr) return;
+            if (dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent()) != nullptr) return;
+            s->grabKeyboardFocus();
+        });
+    };
 
     keyboard.setOctaveForMiddleC (5);   // même numérotation que FL Studio
     keyboard.setAvailableRange (36, 96);
     keyboard.setScrollButtonsVisible (false);
     keyboard.setWantsKeyboardFocus (false);
     root.addAndMakeVisible (keyboard);
+    // V2 / V3 : le clavier se range (il prend beaucoup de place quand on joue depuis FL)
+    kbShown = ui::level < 2 || library::settings().getBoolValue ("kbShown" + juce::String (ui::level), ui::level == 2);
+    keyboard.setVisible (kbShown);
+    kbToggle.setClickingTogglesState (false);
+    kbToggle.setTooltip (fr ("Afficher / cacher le clavier (tu peux toujours jouer depuis FL ou ton clavier d'ordinateur)"));
+    kbToggle.onClick = [this] { setKeyboardShown (! kbShown); };
+    if (ui::level >= 2) root.addAndMakeVisible (kbToggle);
 
     themeBox.onChange = [this] { const int i = themeBox.getSelectedId() - 1; if (i >= 0 && i != proc.themeIndex) applyTheme (i); };
     themeBox.setTooltip (fr ("Thème de couleurs"));
@@ -788,12 +824,33 @@ VariantEditor::VariantEditor (VariantProcessor& p)
     }
     if (telemetry::devEnv ("VARIANT_SNAPSHOT", {}).isNotEmpty())   // outil de dev : une image de chaque onglet
     {
+        {
+            // outil de dev : les lignes de la liste des thèmes, en images
+            const juce::File dir (telemetry::devEnv ("VARIANT_SNAPSHOT", {}));
+            dir.createDirectory();
+            dumpThemeRows (dir, proc.themeIndex);
+        }
         juce::Component::SafePointer<VariantEditor> self (this);
+        if (const auto sz = telemetry::devEnv ("VARIANT_SNAP_SIZE", {}); sz.isNotEmpty())   // taille imposée (test de l étirement)
+            juce::Timer::callAfterDelay (300, [self, sz] { if (self != nullptr) self->setSize (sz.upToFirstOccurrenceOf (",", false, false).getIntValue(), sz.fromFirstOccurrenceOf (",", false, false).getIntValue()); });
         if (telemetry::devEnv ("VARIANT_I18N_LANG", {}).isNotEmpty() && telemetry::devEnv ("VARIANT_I18N_DUMP", {}).isEmpty())
         {
             const int lang = telemetry::devEnv ("VARIANT_I18N_LANG", "1").getIntValue();
             juce::Timer::callAfterDelay (800, [self, lang] { if (self == nullptr) return; i18n::current().store (lang); self->buildAll(); });
         }
+        juce::Timer::callAfterDelay (1500 + 6 * 900, [self]   // + le panneau du logo
+        {
+            if (self == nullptr) return;
+            self->showTab (0);
+            self->showAbout (true);
+            juce::Timer::callAfterDelay (500, [self]
+            {
+                if (self == nullptr) return;
+                auto img = self->createComponentSnapshot (self->getLocalBounds(), true, 1.0f);
+                juce::FileOutputStream os (juce::File (telemetry::devEnv ("VARIANT_SNAPSHOT", {})).getChildFile ("about.png"));
+                if (os.openedOk()) { os.setPosition (0); os.truncate(); juce::PNGImageFormat().writeImageToStream (img, os); }
+            });
+        });
         for (int t = 0; t < 6; ++t)
             juce::Timer::callAfterDelay (1500 + t * 900, [self, t]
             {
@@ -1227,8 +1284,10 @@ void VariantEditor::sayTip()
         {
             tipOrder.resize ((size_t) n);
             for (int i = 0; i < n; ++i) tipOrder[(size_t) i] = i;
+            if (ui::level >= 3)   // version ultra : pas d astuce sur la colonne « Effets rapides » (retirée)
+                tipOrder.erase (std::remove_if (tipOrder.begin(), tipOrder.end(), [] (int i) { return juce::String::fromUTF8 (tips[i]).contains ("Effets rapides"); }), tipOrder.end());
             juce::Random r;
-            for (int i = n - 1; i > 0; --i) std::swap (tipOrder[(size_t) i], tipOrder[(size_t) r.nextInt (i + 1)]);
+            for (int i = (int) tipOrder.size() - 1; i > 0; --i) std::swap (tipOrder[(size_t) i], tipOrder[(size_t) r.nextInt (i + 1)]);
             tipIndex = 0;
         }
         const int t = tipOrder[(size_t) tipIndex];
@@ -1281,18 +1340,14 @@ void VariantEditor::initObliterate()
 
     setResizable (true, true);
     {
-        // redimensionner à la souris garde les proportions (tout grandit ou rétrécit ensemble)
-        // et la fenêtre ne peut pas devenir plus grande que l'écran (avant : l'interface sortait de l'écran)
+        // la fenêtre s'étire librement : en largeur, en hauteur ou en diagonale (l'interface se réorganise,
+        // la taille du texte reste celle choisie dans Réglages → Taille) ; jamais plus grande que l'écran
         const auto ua = screenArea();
-        const double ratio = (double) baseW / (double) baseH;
-        int maxW = ua.getWidth() - 20, maxH = ua.getHeight() - 60;
-        maxW = juce::jmin (maxW, (int) (maxH * ratio));
-        maxH = (int) (maxW / ratio);
-        setResizeLimits ((int) (baseW * 0.6f), (int) (baseH * 0.6f), juce::jmax ((int) (baseW * 0.6f), maxW), juce::jmax ((int) (baseH * 0.6f), maxH));
-        if (auto* c = getConstrainer()) c->setFixedAspectRatio (ratio);
-        uiScale = juce::jmin (uiScale, (float) maxW / (float) baseW);
+        const int maxW = juce::jmax (700, ua.getWidth() - 20), maxH = juce::jmax (520, ua.getHeight() - 60);
+        setResizeLimits (juce::jmin (maxW, (int) ((float) minLogW * 0.8f)), juce::jmin (maxH, (int) ((float) minLogH * 0.8f)), maxW, maxH);
+        if (auto* c = getConstrainer()) c->setFixedAspectRatio (0.0);
+        setSize (juce::jmin ((int) ((float) logW * uiScale), maxW), juce::jmin ((int) ((float) logH * uiScale), maxH));
     }
-    setSize ((int) (baseW * uiScale), (int) (baseH * uiScale));
     setWantsKeyboardFocus (true);
     showTab (0);
    #if ! VARIANT_FX_ONLY
@@ -1380,6 +1435,8 @@ void VariantEditor::buildAll()
         auto* t = tabs.add (new juce::TextButton (fr (tabNames[i])));
         t->setClickingTogglesState (true);
         t->setRadioGroupId (1001);
+        t->getProperties().set ("tab", true);   // style d onglet (interface optimisée : texte + trait de couleur)
+        t->getProperties().set ("tabIndex", i);   // icône de la page (barre latérale V2)
         t->setColour (juce::TextButton::buttonOnColourId, tabColours[i]);
         t->setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
         t->onClick = [this, i] { showTab (i); };
@@ -1420,6 +1477,7 @@ void VariantEditor::buildAll()
     fxPage    = std::make_unique<FxPage> (proc);
     chordPage = std::make_unique<ChordMidiPage> (proc);
     arpPage   = std::make_unique<ArpPage> (proc);
+    if (ui::level < 2)   // V2 / V3 : plus de colonne « Effets rapides » (doublon de l onglet Effets), la page prend toute la largeur
     {
         // colonne « Effets rapides » qui défile, comme sur la page Synthé
         auto strip = std::make_unique<synthui::FxStrip> (proc);
@@ -1428,6 +1486,28 @@ void VariantEditor::buildAll()
     }
     toolsPage = std::make_unique<ToolsPage> (proc);
     synthPage = std::make_unique<synthui::SynthPage> (proc);
+    if (ui::flat())
+    {
+        sideFx = std::make_unique<synthui::FxStrip> (proc);
+        sideTicker = std::make_unique<SideTicker> (proc);
+        sideTicker->themeName = [this] { return themes::names()[proc.themeIndex]; };
+        sideTicker->drawThemeArt = [this] (juce::Graphics& g, juce::Rectangle<float> r) { themeart::paint (g, r, proc.themeIndex, bgTime, 2.5f); };
+        sideTicker->onToggleKeyboard = [this] { juce::Component::SafePointer<VariantEditor> s (this); juce::MessageManager::callAsync ([s] { if (s != nullptr) s->setKeyboardShown (! s->kbShown); }); };
+        sideTicker->onKeyboardMode = [this] { releaseAllKeys(); grabKeyboardFocus(); if (chordPage != nullptr) chordPage->content.repaint(); };
+        sideTicker->onThemeStep = [this] (int dir)
+        {
+            const auto nms = themes::names();   // même ordre que la liste des thèmes (alphabétique)
+            std::vector<int> order; for (int i = 0; i < nms.size(); ++i) order.push_back (i);
+            std::sort (order.begin(), order.end(), [&nms] (int a, int b) { return nms[a].compareNatural (nms[b]) < 0; });
+            int at = 0; for (int i = 0; i < (int) order.size(); ++i) if (order[(size_t) i] == proc.themeIndex) at = i;
+            const int n = (int) order.size();
+            const int next = order[(size_t) (((at + dir) % n + n) % n)];
+            juce::Component::SafePointer<VariantEditor> self (this);
+            juce::MessageManager::callAsync ([self, next] { if (self != nullptr) self->applyTheme (next); });
+        };
+        root.addChildComponent (*sideFx);
+        root.addChildComponent (*sideTicker);
+    }
     toolsPage->content.slicerCard.onArp = [this] { showTab (3); };
     toolsPage->content.slicerCard.onDetachPads = [this] { openMini (2); };
     chordPage->content.onDetachMini = [this] (int k) { openMini (k); };
@@ -1529,6 +1609,117 @@ void VariantEditor::reattachPage (int i)
 }
 
 // aperçu d'un thème pour la liste : ses couleurs + un petit motif (feuilles pour la jungle, soleil pour le désert, drapeaux…)
+// V3 : grand aperçu d'un thème pour la liste des thèmes — Variant en miniature (fond et décor du thème,
+// barre du haut, cartes, potard, barre remplie, colonne de droite) aux vraies couleurs du thème
+static juce::Image themeCard (int index)
+{
+    static std::map<int, juce::Image> cache;
+    if (auto it = cache.find (index); it != cache.end()) return it->second;
+    const auto& th = themes::list()[(size_t) index];
+    auto C = [&th] (int k) { return juce::Colour (th.c[k]); };
+    const int W = 168, H = 94;
+    juce::Image img (juce::Image::ARGB, W, H, true, juce::SoftwareImageType());   // image logicielle (voir themePreview)
+    juce::Graphics g (img);
+    const juce::Rectangle<float> r (1.0f, 1.0f, (float) W - 2.0f, (float) H - 2.0f);
+    juce::Path clip; clip.addRoundedRectangle (r, 7.0f);
+    g.saveState();
+    g.reduceClipRegion (clip);
+    g.setColour (C (0)); g.fillRect (r);
+    themeart::paint (g, r, index, 0.0f, 2.2f);
+    // barre du haut + onglets
+    auto top = r.withHeight (13.0f);
+    g.setColour (C (1).withAlpha (0.92f)); g.fillRect (top);
+    juce::Path v; v.startNewSubPath (5.0f, 4.0f); v.lineTo (8.0f, 10.0f); v.lineTo (11.0f, 4.0f);
+    g.setGradientFill (juce::ColourGradient (C (6), 5.0f, 4.0f, C (8), 11.0f, 10.0f, false));
+    g.strokePath (v, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    for (int k = 0; k < 5; ++k)
+    {
+        g.setColour (C (4).withAlpha (k == 0 ? 0.9f : 0.35f));
+        g.fillRoundedRectangle (17.0f + k * 22.0f, 5.0f, 16.0f, 3.0f, 1.5f);
+    }
+    g.setColour (C (6)); g.fillRoundedRectangle (17.0f, 10.5f, 16.0f, 1.6f, 0.8f);
+    // deux cartes : un potard, une barre remplie, une forme d'onde
+    auto body = r.withTrimmedTop (17.0f).reduced (5.0f, 0.0f).withTrimmedBottom (4.0f);
+    auto side = body.removeFromRight (30.0f);
+    body.removeFromRight (4.0f);
+    auto c1 = body.removeFromTop (body.getHeight() * 0.55f);
+    body.removeFromTop (4.0f);
+    for (auto card : { c1, body })
+    {
+        g.setColour (C (1).withAlpha (0.93f)); g.fillRoundedRectangle (card, 4.0f);
+        g.setColour (C (3)); g.drawRoundedRectangle (card.reduced (0.5f), 4.0f, 0.8f);
+    }
+    g.setColour (C (7)); g.fillRoundedRectangle (c1.getX() + 5.0f, c1.getY() + 4.0f, 18.0f, 2.5f, 1.2f);
+    {
+        const auto kc = juce::Point<float> (c1.getX() + 16.0f, c1.getCentreY() + 3.0f);
+        juce::Path ring; ring.addCentredArc (kc.x, kc.y, 8.0f, 8.0f, 0.0f, -2.4f, 2.4f, true);
+        g.setColour (C (3)); g.strokePath (ring, juce::PathStrokeType (2.2f));
+        juce::Path val; val.addCentredArc (kc.x, kc.y, 8.0f, 8.0f, 0.0f, -2.4f, 0.8f, true);
+        g.setColour (C (6)); g.strokePath (val, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        juce::Path wave;
+        const float x0 = c1.getX() + 32.0f, x1 = c1.getRight() - 6.0f, wy = c1.getCentreY() + 3.0f;
+        for (int i = 0; i <= 30; ++i)
+        {
+            const float x = x0 + (x1 - x0) * i / 30.0f, y = wy - std::sin (i * 0.55f) * 6.0f * (1.0f - i / 40.0f);
+            if (i == 0) wave.startNewSubPath (x, y); else wave.lineTo (x, y);
+        }
+        g.setColour (C (8)); g.strokePath (wave, juce::PathStrokeType (1.4f));
+    }
+    {
+        auto bar = body.reduced (6.0f, 0.0f).withSizeKeepingCentre (body.getWidth() - 12.0f, 7.0f);
+        g.setColour (C (4).withAlpha (0.1f)); g.fillRoundedRectangle (bar, 3.5f);
+        g.setColour (C (9)); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * 0.62f), 3.5f);
+    }
+    g.setColour (C (2).withAlpha (0.93f)); g.fillRoundedRectangle (side, 4.0f);
+    for (int k = 0; k < 3; ++k) { g.setColour (C (6 + k * 2).withAlpha (0.8f)); g.fillRoundedRectangle (side.getX() + 4.0f, side.getY() + 4.0f + k * 17.0f, side.getWidth() - 8.0f, 13.0f, 2.5f); }
+    g.restoreState();
+    g.setColour (C (3).brighter (0.4f)); g.drawRoundedRectangle (r, 7.0f, 1.0f);
+    cache[index] = img;
+    return img;
+}
+
+// ligne de la liste des thèmes (V3) : grand aperçu + nom
+struct ThemeMenuItem : public juce::PopupMenu::CustomComponent
+{
+    ThemeMenuItem (int i, bool current) : juce::PopupMenu::CustomComponent (true), index (i), ticked (current) {}
+    void getIdealSize (int& w, int& h) override { w = 330; h = 104; }
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat().reduced (4.0f, 3.0f);
+        g.setColour (Palette::text.withAlpha (isItemHighlighted() ? 0.10f : (ticked ? 0.06f : 0.025f)));
+        g.fillRoundedRectangle (r, 8.0f);
+        if (ticked) { g.setColour (Palette::pink); g.fillRoundedRectangle (r.getX(), r.getY() + 10.0f, 3.0f, r.getHeight() - 20.0f, 1.5f); }
+        const auto img = themeCard (index);
+        g.setOpacity (1.0f);
+        g.drawImage (img, juce::Rectangle<float> ((float) img.getWidth(), (float) img.getHeight()).withPosition (r.getX() + 8.0f, r.getCentreY() - img.getHeight() * 0.5f), juce::RectanglePlacement::stretchToFit);
+        auto t = r.withTrimmedLeft ((float) img.getWidth() + 18.0f);
+        g.setColour (Palette::text);
+        g.setFont (uiFont (16.0f, ticked ? juce::Font::bold : juce::Font::plain));
+        g.drawFittedText (themes::names()[index], t.toNearestInt(), juce::Justification::centredLeft, 2, 0.8f);
+        if (ticked)
+        {
+            g.setColour (Palette::pink);
+            g.setFont (uiFont (14.0f));
+            g.drawText (fr ("thème actuel"), t.withTrimmedTop (t.getHeight() * 0.62f), juce::Justification::topLeft, true);
+        }
+    }
+    int index;
+    bool ticked;
+};
+
+static void dumpThemeRows (const juce::File& dir, int current)
+{
+    for (int i = 0; i < (int) themes::list().size(); ++i)
+    {
+        ThemeMenuItem it (i, i == current);
+        it.setSize (330, 104);
+        juce::Image img (juce::Image::ARGB, 330, 104, true);
+        { juce::Graphics tg (img); tg.fillAll (Palette::panel); it.paintEntireComponent (tg, false); }
+        juce::FileOutputStream os (dir.getChildFile ("theme" + juce::String (i) + ".png"));
+        if (os.openedOk()) { os.setPosition (0); os.truncate(); juce::PNGImageFormat().writeImageToStream (img, os); }
+    }
+}
+
 static juce::Image themePreview (int index)
 {
     static std::map<int, juce::Image> cache;
@@ -1596,18 +1787,18 @@ static juce::Image themePreview (int index)
                 g.setColour (acc (k % 5)); g.fillRoundedRectangle (16.0f + k * 4.5f, 23.0f - hgt, 3.0f, hgt, 1.0f);
             }
         }
-        else if (nm == "Nuit bleue" || nm == "Pastel nuit")
+        else if (nm == "Minuit" || nm == "Aurore")
         {
             g.setColour (juce::Colour (0xfff6e7a8)); g.fillEllipse (28.0f, 9.0f, 10.0f, 10.0f);
             g.setColour (C (0)); g.fillEllipse (31.0f, 7.0f, 10.0f, 10.0f);   // croissant de lune
             g.setColour (juce::Colours::white.withAlpha (0.8f)); for (auto s : { juce::Point<float> (10.0f, 17.0f), juce::Point<float> (19.0f, 13.0f), juce::Point<float> (14.0f, 21.0f) }) g.fillEllipse (s.x, s.y, 1.6f, 1.6f);
         }
-        else if (nm == "Noir & blanc" || nm == "Blanc pur")
+        else if (nm == "Noir & blanc" || nm == "Porcelaine")
         {
             for (int k = 0; k < 6; ++k) { g.setColour (juce::Colour (0xfff2f2f2)); g.fillRect (8.0f + k * 5.0f, 12.0f, 4.5f, 12.0f); }
             for (int k : { 0, 1, 3, 4 }) { g.setColour (juce::Colour (0xff111111)); g.fillRect (11.0f + k * 5.0f, 12.0f, 3.0f, 7.0f); }   // touches de piano
         }
-        else if (nm == "Encre")
+        else if (nm.startsWith ("Oc"))
         {
             juce::Path drop; drop.startNewSubPath (22.0f, 8.0f); drop.quadraticTo (30.0f, 18.0f, 22.0f, 22.0f); drop.quadraticTo (14.0f, 18.0f, 22.0f, 8.0f);
             g.setColour (acc (0)); g.fillPath (drop);
@@ -1617,10 +1808,10 @@ static juce::Image themePreview (int index)
             g.setColour (C (3)); for (int k = 0; k < 3; ++k) g.drawHorizontalLine (13 + k * 4, 8.0f, 36.0f);
             g.setColour (acc (2)); g.drawVerticalLine (12, 10.0f, 25.0f);
         }
-        else if (nm == "Lavande" || nm == "Menthe")
+        else if (nm == "Sakura" || nm == "Matcha")
         {
             g.setColour (juce::Colour (0xff6fa46a)); g.drawLine (22.0f, 24.0f, 22.0f, 9.0f, 1.4f);
-            const auto fl = nm == "Lavande" ? juce::Colour (0xff9a7fdc) : juce::Colour (0xff4fae84);
+            const auto fl = nm == "Sakura" ? juce::Colour (0xffe07aa0) : juce::Colour (0xff4fae84);
             for (int k = 0; k < 4; ++k) { g.setColour (fl); g.fillEllipse (19.0f + (k % 2) * 3.0f, 9.0f + k * 3.0f, 4.0f, 4.0f); }
         }
         else if (nm == "Rosé" || nm == juce::String::fromUTF8 ("Rosé") || nm.startsWith ("P\xc3\xaa") || nm.startsWith (juce::String::fromUTF8 ("Pêche")))
@@ -1675,11 +1866,15 @@ void VariantEditor::setScale (float s)
     uiScale = juce::jlimit (0.8f, 2.0f, s);
     {
         const auto ua = screenArea();   // jamais plus grand que l'écran
-        uiScale = juce::jmin (uiScale, (float) (ua.getHeight() - 60) / (float) baseH, (float) (ua.getWidth() - 20) / (float) baseW);
+        uiScale = juce::jmin (uiScale, (float) (ua.getHeight() - 60) / (float) minLogH, (float) (ua.getWidth() - 20) / (float) minLogW);
+        logW = juce::jmax (minLogW, juce::jmin (logW, (int) ((float) (ua.getWidth() - 20) / uiScale)));
+        logH = juce::jmax (minLogH, juce::jmin (logH, (int) ((float) (ua.getHeight() - 60) / uiScale)));
     }
     library::settings().setValue ("uiScale", (double) uiScale);
     library::settings().saveIfNeeded();
-    setSize ((int) (baseW * uiScale), (int) (baseH * uiScale));
+    // le zoom change la taille du texte et des réglages ; la forme de la fenêtre est gardée
+    setSize ((int) ((float) logW * uiScale), (int) ((float) logH * uiScale));
+    resized();
 }
 
 void VariantEditor::showSettingsMenu()
@@ -1696,6 +1891,8 @@ void VariantEditor::showSettingsMenu()
         std::sort (order.begin(), order.end(), [&nms] (int a, int b) { return nms[a].compareNatural (nms[b]) < 0; });
         for (int i : order)
         {
+            if (ui::flat()) themeCard (i);   // aperçu préparé avant d ouvrir la liste
+            if (ui::flat()) { themeM.addCustomItem (1000 + i, std::make_unique<ThemeMenuItem> (i, i == proc.themeIndex)); continue; }
             juce::PopupMenu::Item it (nms[i]);
             it.itemID = 1000 + i;
             it.isTicked = i == proc.themeIndex;
@@ -1729,7 +1926,7 @@ void VariantEditor::showSettingsMenu()
    #if ! VARIANT_PUBLIC
     m.addItem (8, juce::String::fromUTF8 ("Statistiques de Variant (créateur)…"));
    #endif
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&settingsButton),
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&settingsButton).withMaximumNumColumns (3),
         [safe = juce::Component::SafePointer<VariantEditor> (this)] (int r)
         {
             if (safe == nullptr || r == 0) return;
@@ -1747,7 +1944,7 @@ void VariantEditor::showSettingsMenu()
             else if (r >= 300 && r < 310)
             {
                 SparkleOverlay::intensity() = r - 300;
-                library::settings().setValue ("fxVisuals2", r - 300);
+                library::settings().setValue ("fxVisuals3", r - 300);
                 library::settings().saveIfNeeded();
             }
             else if (r >= 100 && r < 200) safe->setLanguage (r - 100);
@@ -1768,6 +1965,7 @@ void VariantEditor::showTab (int index)
     placeholder.setVisible (windows[(size_t) currentTab] != nullptr);
     if (placeholder.isVisible()) placeholder.toFront (false);
     if (currentTab != 0 || windows[0] != nullptr) libraryPanel->setVisible (false);
+    updateSideStrip();
     updateSynthFocus (previous);
     grabKeyboardFocus();
 }
@@ -1836,6 +2034,37 @@ bool VariantEditor::keyPressed (const juce::KeyPress& k)
     // clavier d'ordinateur -> tranches du slicer (rangée du milieu 1-8, rangée du haut 9-16)
     if (proc.kbMode == 3 && ! cmd)
     {
+       #if JUCE_WINDOWS
+        // toutes les touches du clavier jouent des chops, rangée par rangée de gauche à droite (lettres, accents, ponctuation) :
+        // rangée du haut (A Z E R… ^ $) 1-12, du milieu (Q S D… ù *) 13-24, du bas (< W X… !) 25-35, puis les chiffres 36-47.
+        // Repéré par la position physique de la touche : marche en AZERTY comme en QWERTY, même pour ^ (touche morte).
+        {
+            static const unsigned scans[] = { 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B,
+                                              0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2B,
+                                              0x56, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35,
+                                              0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D };
+            const int pressedVk = keyVk (k);
+            int s = -1, hitVk = 0;
+            for (int i = 0; i < (int) (sizeof (scans) / sizeof (scans[0])) && s < 0; ++i)
+            {
+                const int vk = (int) MapVirtualKeyW (scans[i], MAPVK_VSC_TO_VK_EX);
+                if (vk == 0) continue;
+                const bool held = kbHeld.count (0x10000 + vk) > 0;
+                if (pressedVk != 0 ? vk == pressedVk : (vkDown (vk) && ! held)) { s = i; hitVk = vk; }
+            }
+            if (s >= 0)
+            {
+                s += proc.sliceBank * slicer::padsPerBank;   // 2e page de pads : le clavier joue la page affichée, dans l'ordre
+                if (s < proc.getSliceCount() && kbHeld.count (0x10000 + hitVk) == 0)
+                {
+                    proc.playSlice (s, true);
+                    kbHeld[0x10000 + hitVk] = { 1000 + s };
+                    kbVk[0x10000 + hitVk] = hitVk;   // relâchement lu sur la vraie touche (fiable, même sans le focus)
+                }
+                return true;   // touche de chop (avec ou sans tranche) : pas passée à FL
+            }
+        }
+       #endif
         const juce::juce_wchar ch = juce::CharacterFunctions::toUpperCase (k.getTextCharacter());
         const bool az = proc.kbLayout == 0;
         const char* top = az ? "AZERTYUIOP" : "QWERTYUIOP";   // tranches 1 à 10
@@ -1983,13 +2212,15 @@ void VariantEditor::timerCallback()
 {
     trackParamHistory();
     bgTime += 1.0f / 30.0f;
+    if (sideFx != nullptr && sideFx->isVisible()) sideFx->tick (1.0f / 30.0f);
+    if (sideTicker != nullptr && sideTicker->isVisible()) sideTicker->tick (1.0f / 30.0f);
     if (kickOut != nullptr)
     {
         const auto& h = fxs::host();
         kickOut->buddy.setBeat (h.ppq, h.playing, juce::jmin (1.0f, proc.bassLevel.load() * 3.0f + proc.outLevel.load() * 2.0f));
         kickOut->buddy.tick (1.0f / 30.0f);
     }
-    if (SparkleOverlay::intensity() > 0 && (++bgTick % 2) == 0 && isShowing()) root.repaint();   // fond animé (15 images/s)
+    if ((SparkleOverlay::intensity() > 0 || ui::flat()) && (++bgTick % 2) == 0 && isShowing()) root.repaint();   // V3 : le fond bouge toujours   // fond animé (15 images/s)
     {
         // les basses font vibrer légèrement les textes (plus la fenêtre entière : c'était pénible pour cliquer)
         const float b = proc.bassLevel.load();
@@ -2134,7 +2365,8 @@ void VariantEditor::paint (juce::Graphics& g)
 // Couleurs prises dans le thème (ou le drapeau pour les thèmes à décor). 0 en « effets visuels » = fond fixe.
 void VariantEditor::paintAnimatedBackground (juce::Graphics& g)
 {
-    const int level = SparkleOverlay::intensity();
+    // V3 : le fond est toujours animé (le réglage « Effets visuels » ne gère plus que les étincelles)
+    const int level = ui::flat() ? juce::jmax (1, SparkleOverlay::intensity()) : SparkleOverlay::intensity();
     if (level == 0) return;
     const auto rb = root.getLocalBounds().toFloat();
     const float t = bgTime;
@@ -2144,7 +2376,7 @@ void VariantEditor::paintAnimatedBackground (juce::Graphics& g)
     else if (Palette::decor == 4) cols = { juce::Colour (0xff1aa34a), juce::Colour (0xffffd23f), juce::Colour (0xff2c5fd6), juce::Colour (0xff1aa34a) };
     else if (Palette::decor == 5) cols = { juce::Colour (0xff2f8a43), juce::Colour (0xff5cc8d6), juce::Colour (0xffc6e86a), juce::Colour (0xff1d5e2e) };
     else if (Palette::decor == 6) cols = { juce::Colour (0xffe8a25a), juce::Colour (0xffe8664a), juce::Colour (0xffd9b36a), juce::Colour (0xff6ab0d0) };
-    const float strength = SparkleOverlay::power();
+    const float strength = ui::flat() ? juce::jmax (1.0f, SparkleOverlay::power()) : SparkleOverlay::power();
     for (int k = 0; k < 4; ++k)
     {
         const float fx = 0.5f + 0.42f * std::sin (t * (0.050f + 0.013f * k) + k * 1.9f);
@@ -2157,7 +2389,7 @@ void VariantEditor::paintAnimatedBackground (juce::Graphics& g)
     }
     // poussières lumineuses qui montent doucement
     juce::Random rr (77);
-    const int n = level == 2 ? 120 : 70;
+    const int n = ui::flat() ? (level == 2 ? 45 : 22) : (ui::level >= 2 ? 0 : (level == 2 ? 60 : 30));   // interface allégée : moins (ou plus) de poussières
     for (int i = 0; i < n; ++i)
     {
         const float speed = 6.0f + rr.nextFloat() * 14.0f;
@@ -2170,6 +2402,29 @@ void VariantEditor::paintAnimatedBackground (juce::Graphics& g)
         g.fillEllipse (x - s * 0.5f, y - s * 0.5f, s, s);
     }
     // reflet qui balaie l'en-tête
+    if (ui::flat())
+    {
+        // V3 : petites notes de musique qui montent en se balançant, aux couleurs du thème
+        juce::Random nr (31);
+        const int notes = level == 2 ? 16 : 9;
+        for (int i = 0; i < notes; ++i)
+        {
+            const float speed = 9.0f + nr.nextFloat() * 12.0f;
+            const float x0 = nr.nextFloat() * rb.getWidth();
+            const float span = rb.getHeight() + 60.0f;
+            const float y = rb.getBottom() + 30.0f - std::fmod (nr.nextFloat() * span + t * speed, span);
+            const float x = x0 + 22.0f * std::sin (t * 0.5f + (float) i * 1.7f);
+            const float sz = 7.0f + nr.nextFloat() * 7.0f;
+            const float fade = juce::jlimit (0.0f, 1.0f, (rb.getBottom() - y) / 120.0f) * juce::jlimit (0.0f, 1.0f, (y - rb.getY()) / 120.0f);
+            const auto col = cols[(size_t) (i % 4)].withAlpha ((0.30f + 0.12f * std::sin (t + (float) i)) * fade * juce::jmin (1.3f, strength));
+            juce::Path note;
+            note.addEllipse (-sz * 0.55f, -sz * 0.38f, sz * 1.1f, sz * 0.76f);
+            note.addRectangle (sz * 0.40f, -sz * 2.2f, sz * 0.16f, sz * 2.0f);
+            if (i % 2 == 0) { note.addRectangle (sz * 0.40f, -sz * 2.2f, sz * 0.9f, sz * 0.18f); note.addEllipse (sz * 0.75f, -sz * 0.6f, sz * 1.1f, sz * 0.76f); note.addRectangle (sz * 1.70f, -sz * 2.2f, sz * 0.16f, sz * 1.8f); }
+            g.setColour (col);
+            g.fillPath (note, juce::AffineTransform::rotation (-0.35f + 0.25f * std::sin (t * 0.8f + (float) i)).translated (x, y));
+        }
+    }
     const float sweep = std::fmod (t * 0.08f, 1.6f) - 0.3f;
     juce::ColourGradient sw (juce::Colours::white.withAlpha (0.0f), rb.getWidth() * (sweep - 0.15f), 0.0f,
                              juce::Colours::white.withAlpha (0.0f), rb.getWidth() * (sweep + 0.15f), 0.0f, false);
@@ -2182,8 +2437,9 @@ void VariantEditor::paintRoot (juce::Graphics& g)
 {
     g.fillAll (Palette::bg);
     paintAnimatedBackground (g);
+    if (ui::flat()) themeart::paint (g, root.getLocalBounds().toFloat(), proc.themeIndex, bgTime, 1.0f);   // V3 : décor détaillé de chaque thème
     // ---- décors de thème (derrière tout le contenu)
-    if (Palette::decor >= 2 && Palette::decor <= 4)
+    if (Palette::decor >= 2 && Palette::decor <= 4 && ! ui::flat())
     {
         const auto rb = root.getLocalBounds().toFloat();
         if (Palette::decor == 2)   // Palestine : motif de keffieh (filet + feuilles d'olivier) en bandes, couleurs du drapeau
@@ -2246,7 +2502,7 @@ void VariantEditor::paintRoot (juce::Graphics& g)
     }
 
     auto h = headerArea;
-    if (Palette::y2k)
+    if (Palette::y2k && ! ui::flat())
     {
         // décor Y2K : grille de points, étoiles scintillantes, titre chromé
         const auto rb = root.getLocalBounds().toFloat();
@@ -2267,6 +2523,9 @@ void VariantEditor::paintRoot (juce::Graphics& g)
         }
     }
     // logo en fond, tout le long du haut du plugin (à la place du logo à gauche) : grand « VARIANT » + 3 ondes qui bougent
+    // (interface optimisée : remplacé par un petit logo à gauche, le haut reste calme)
+    if (ui::level >= 2) paintShellNew (g);
+    else if (ui::level < 1)
     {
         const auto rb = root.getLocalBounds().toFloat();
         const auto band = juce::Rectangle<float> (0.0f, 0.0f, rb.getWidth(), (float) headerArea.getBottom() + 30.0f);
@@ -2299,7 +2558,8 @@ void VariantEditor::paintRoot (juce::Graphics& g)
             g.setColour (Palette::pink.withAlpha (0.45f)); g.fillEllipse (c.x - R * 0.3f, c.y - R * 0.3f, R * 0.6f, R * 0.6f);
             g.setColour (Palette::bg); g.fillEllipse (c.x - 3.0f, c.y - 3.0f, 6.0f, 6.0f);
         }
-        // égaliseur qui danse avec le son, sous le logo
+        // égaliseur qui danse avec le son, sous le logo (retiré : trop chargé)
+        if (ui::level < 1)
         {
             const int nb = 72;
             const float bw = band.getWidth() / (float) nb;
@@ -2319,10 +2579,11 @@ void VariantEditor::paintRoot (juce::Graphics& g)
         juce::GlyphArrangement ga;
         ga.addLineOfText (f, "VARIANT", 20.0f, band.getCentreY() + fh * 0.33f);
         juce::Path txt; ga.createPath (txt);
-        g.setColour (juce::Colours::black.withAlpha (Palette::light ? 0.06f : 0.30f));
+        const float la = ui::level >= 1 ? 0.45f : 1.0f;   // lettres plus discrètes : le contenu passe devant
+        g.setColour (juce::Colours::black.withAlpha ((Palette::light ? 0.06f : 0.30f) * la));
         g.fillPath (txt, juce::AffineTransform::translation (0.0f, 3.0f));
-        juce::ColourGradient tg (Palette::mint.withAlpha (0.30f), 0.0f, 0.0f, Palette::peach.withAlpha (0.30f), band.getWidth(), 0.0f, false);
-        tg.addColour (0.5, Palette::lavender.withAlpha (0.34f));
+        juce::ColourGradient tg (Palette::mint.withAlpha (0.30f * la), 0.0f, 0.0f, Palette::peach.withAlpha (0.30f * la), band.getWidth(), 0.0f, false);
+        tg.addColour (0.5, Palette::lavender.withAlpha (0.34f * la));
         g.setGradientFill (tg);
         g.fillPath (txt);
         // reflet qui traverse les lettres
@@ -2331,13 +2592,27 @@ void VariantEditor::paintRoot (juce::Graphics& g)
         sh.addColour (0.5, juce::Colours::white.withAlpha (Palette::light ? 0.25f : 0.16f));
         g.setGradientFill (sh);
         g.fillPath (txt);
-        g.setColour (Palette::text.withAlpha (Palette::light ? 0.22f : 0.20f));
+        g.setColour (Palette::text.withAlpha ((Palette::light ? 0.22f : 0.20f) * la));
         g.strokePath (txt, juce::PathStrokeType (1.2f));
+    }
+    else if (logoArea.getWidth() > 0)
+    {
+        // petit logo : V en dégradé + VARIANT, sobre
+        auto lr = logoArea.toFloat();
+        auto mark = lr.removeFromLeft (lr.getHeight()).reduced (3.0f);
+        juce::Path v;
+        v.startNewSubPath (mark.getX(), mark.getY()); v.lineTo (mark.getCentreX(), mark.getBottom()); v.lineTo (mark.getRight(), mark.getY());
+        g.setGradientFill (juce::ColourGradient (Palette::blue, mark.getX(), mark.getY(), Palette::pink, mark.getRight(), mark.getBottom(), false));
+        g.strokePath (v, juce::PathStrokeType (3.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        lr.removeFromLeft (6.0f);
+        g.setColour (Palette::text.withAlpha (0.92f));
+        g.setFont (uiFont (15.0f, juce::Font::bold).withExtraKerningFactor (0.18f));
+        g.drawText ("VARIANT", lr, juce::Justification::centredLeft, false);
     }
     paintThemeScenery (g);
 
 
-    if (Palette::decor >= 2 && Palette::decor <= 4)
+    if (Palette::decor >= 2 && Palette::decor <= 4 && ui::level < 2)
     {
         // emblème du thème à côté du titre
         const juce::Rectangle<float> f ((float) h.getX(), (float) h.getCentreY() - 11.0f, 36.0f, 22.0f);
@@ -2373,18 +2648,25 @@ void VariantEditor::paintRoot (juce::Graphics& g)
         g.restoreState();
     }
 
-    // barre d'aide (comme la hint bar de FL Studio)
+    // barre d'aide (comme la hint bar de FL Studio) : retirée dans l'interface optimisée (les infobulles suffisent)
+    if (hintArea.getHeight() > 0 && ui::level < 2)
     {
         auto hb = hintArea.toFloat();
         g.setColour (Palette::panel.withAlpha (0.7f)); g.fillRoundedRectangle (hb, 4.0f);
         g.setColour (Palette::blue.withAlpha (0.9f)); g.fillRect (hb.withWidth (3.0f).reduced (0.0f, 3.0f));
         g.setColour (hintText.isEmpty() ? Palette::dim.withAlpha (0.6f) : Palette::text.withAlpha (0.9f));
-        g.setFont (uiFont (12.5f));
+        g.setFont (uiFont (ui::v1() ? 13.5f : 12.5f));
         g.drawText (hintText.isEmpty() ? fr ("Passe la souris sur un réglage pour voir à quoi il sert") : hintText, hintArea.withTrimmedLeft (10), juce::Justification::centredLeft, true);
     }
 
-    // conteneur des onglets (pilule)
-    if (! tabs.isEmpty())
+    // conteneur des onglets (pilule) ; interface optimisée : simple trait sous les onglets
+    if (! tabs.isEmpty() && ui::level >= 2 && false)
+    {
+        auto row = tabs.getFirst()->getBounds().getUnion (tabs.getLast()->getBounds()).toFloat();
+        g.setColour (Palette::line.withAlpha (0.7f));
+        g.fillRect (row.getX(), row.getBottom() + 1.0f, row.getWidth(), 1.0f);
+    }
+    else if (! tabs.isEmpty() && ui::level < 2)
     {
         auto pill = tabs.getFirst()->getBounds().getUnion (tabs.getLast()->getBounds()).toFloat().expanded (4.0f);
         g.setColour (Palette::panel.withAlpha (0.55f));   // translucide : le logo VARIANT en fond reste visible
@@ -2405,13 +2687,19 @@ juce::Rectangle<int> VariantEditor::screenArea() const
 
 void VariantEditor::resized()
 {
-    // proportions fixes : l'échelle suit la taille de la fenêtre
-    const float s = juce::jmax (0.4f, juce::jmin ((float) getWidth() / (float) baseW, (float) getHeight() / 600.0f));
-    // taille choisie à la souris : gardée pour la prochaine ouverture
-    if (isShowing() && std::abs (s - uiScale) > 0.01f && (float) getWidth() / (float) baseW > 0.55f)
+    // zoom fixe (Réglages → Taille) : étirer la fenêtre donne plus de place au lieu de tout grossir ;
+    // plus petite que le minimum, l'interface rétrécit pour rester entière
+    const float s = juce::jmax (0.4f, juce::jmin (uiScale, (float) getWidth() / (float) minLogW, (float) getHeight() / (float) minLogH));
+    if (isShowing() && s >= uiScale - 0.001f)
     {
-        uiScale = juce::jlimit (0.6f, 2.0f, (float) getWidth() / (float) baseW);
-        library::settings().setValue ("uiScale", (double) uiScale);
+        // forme de la fenêtre gardée pour la prochaine ouverture
+        const int w = juce::roundToInt ((float) getWidth() / uiScale), h = juce::roundToInt ((float) getHeight() / uiScale);
+        if (w != logW || h != logH)
+        {
+            logW = w; logH = h;
+            library::settings().setValue (sizeKey ("uiW"), logW);
+            library::settings().setValue (sizeKey ("uiH"), logH);
+        }
     }
     root.setBounds (0, 0, juce::roundToInt ((float) getWidth() / s), juce::roundToInt ((float) getHeight() / s));
     root.setTransform (juce::AffineTransform::translation (shakeX, shakeY).scaled (s));
@@ -2419,8 +2707,10 @@ void VariantEditor::resized()
 
 void VariantEditor::layoutRoot()
 {
-    auto r = root.getLocalBounds().reduced (18, 16);
-
+    auto r = root.getLocalBounds().reduced (ui::level >= 2 ? 14 : 18, ui::level >= 2 ? 12 : 16);
+    sideArea = {}; statusArea = {}; pageTitleArea = {};
+    if (ui::level >= 2) r = layoutShellNew();
+    else {
     headerArea = r.removeFromTop (40);
     auto header = headerArea;
     settingsButton.setBounds (header.removeFromRight (34).withSizeKeepingCentre (34, 32));
@@ -2441,19 +2731,35 @@ void VariantEditor::layoutRoot()
     saveButton.setBounds (header.removeFromRight (34).withSizeKeepingCentre (34, 32));
     header.removeFromLeft ((Palette::decor >= 2 && Palette::decor <= 4) ? 48 : 4);   // plus de logo à gauche : il est en fond, tout le long du haut
     header.removeFromRight (4);
-    const int tg = 4, nt = tabs.size();
-    const int tw = (juce::jmin (header.getWidth(), 680) - (nt - 1) * tg) / juce::jmax (1, nt);
-    auto tabRow = header.withSizeKeepingCentre (nt * tw + (nt - 1) * tg, 32);
+    logoArea = {};
+    if (ui::level >= 1 && header.getWidth() > 560)
+    {
+        logoArea = header.removeFromLeft (112).withSizeKeepingCentre (112, 26);   // petit logo, à la place du grand en fond
+        header.removeFromLeft (8);
+    }
+    const int tg = ui::level >= 2 ? 2 : 4, nt = tabs.size();
+    const int tw = (juce::jmin (header.getWidth(), ui::level >= 2 ? 620 : 680) - (nt - 1) * tg) / juce::jmax (1, nt);
+    auto tabRow = ui::level >= 2 ? header.withWidth (nt * tw + (nt - 1) * tg).withSizeKeepingCentre (nt * tw + (nt - 1) * tg, 32)
+                                 : header.withSizeKeepingCentre (nt * tw + (nt - 1) * tg, 32);
     for (auto* t : tabs)
     {
         t->setBounds (tabRow.removeFromLeft (tw));
         tabRow.removeFromLeft (tg);
     }
 
-    r.removeFromTop (3);
-    hintArea = r.removeFromTop (17);   // barre d'aide façon FL Studio
-    r.removeFromTop (4);
-    auto keys = r.removeFromBottom (64);
+    if (ui::v1())
+    {
+        r.removeFromTop (6);
+        hintArea = r.removeFromTop (22);   // V1 : barre d'aide gardée (utile), plus lisible
+        r.removeFromTop (8);
+    }
+    else
+    {
+        r.removeFromTop (3);
+        hintArea = r.removeFromTop (17);   // barre d'aide façon FL Studio
+        r.removeFromTop (4);
+    }
+    auto keys = r.removeFromBottom (ui::v1() ? 54 : 60);
     if (buddyOn)
     {
         auto b = keys.removeFromRight (84);
@@ -2461,8 +2767,10 @@ void VariantEditor::layoutRoot()
         keys.removeFromRight (6);
     }
     keyboard.setBounds (keys);
-    keyboard.setKeyWidth ((float) keys.getWidth() / 36.0f);
+    keyboard.setKeyWidth (ui::level >= 1 ? juce::jmin ((float) keys.getWidth() / 36.0f, 26.0f) : (float) keys.getWidth() / 36.0f);   // fenêtre large : plus d octaves plutôt que des touches énormes
     r.removeFromBottom (12);
+    chat.setBounds (buddy.getRight() - 400, buddy.getY() - 312, 400, 318);
+    }
     pageArea = r;
 
     for (juce::Component* page : { (juce::Component*) soundPage.get(), (juce::Component*) fxPage.get(), (juce::Component*) chordPage.get(),
@@ -2474,9 +2782,207 @@ void VariantEditor::layoutRoot()
     handleGate.setBounds (root.getLocalBounds());
     blockedScreen.setBounds (root.getLocalBounds());
     placeholder.setBounds (r);
-    chat.setBounds (buddy.getRight() - 400, buddy.getY() - 312, 400, 318);
     tour.setBounds (root.getLocalBounds());
     if (sparkles) sparkles->setBounds (root.getLocalBounds());
+}
+
+void VariantEditor::updateSideStrip()
+{
+    // Son, Arpège, Synthé : effets rapides · Effets, Accords, Sampler : cartes vivantes
+    const bool show = ! sideArea.isEmpty();
+    const bool fxSide = currentTab == 0 || currentTab == 3 || currentTab == 5;
+    if (sideFx != nullptr) sideFx->setVisible (show && fxSide);
+    if (sideTicker != nullptr) sideTicker->setVisible (show && ! fxSide);
+}
+
+void VariantEditor::setKeyboardShown (bool on)
+{
+    kbShown = on;
+    keyboard.setVisible (on);
+    library::settings().setValue ("kbShown" + juce::String (ui::level), on);
+    layoutRoot();
+    root.repaint();
+}
+
+// V2 : barre latérale (logo, pages avec icône, Kick, clavier) + barre du haut (titre de la page, sons, outils) + barre d'état
+// V3 : une seule barre du haut fine (logo, onglets texte, sons, outils) + barre d'état (aide, clavier, Kick) ; clavier rangé par défaut
+juce::Rectangle<int> VariantEditor::layoutShellNew()
+{
+    auto full = root.getLocalBounds();
+    hintArea = {}; logoArea = {};
+    auto icon = [] (juce::Component& c, juce::Rectangle<int>& row, int size, int gap)
+    {
+        c.setBounds (row.removeFromRight (size).withSizeKeepingCentre (size, size));
+        row.removeFromRight (gap);
+    };
+    kbToggle.setButtonText (fr ("Clavier") + juce::String::fromUTF8 (kbShown ? "  \xe2\x96\xbe" : "  \xe2\x96\xb4"));
+
+    if (ui::sidebar())
+    {
+        sideArea = full.removeFromLeft (156);
+        auto sb = sideArea.reduced (10, 14);
+        logoArea = sb.removeFromTop (30).withTrimmedLeft (8);
+        logoHot.setBounds (logoArea); logoHot.toFront (false);
+        sb.removeFromTop (20);
+        for (auto* t : tabs) { t->setBounds (sb.removeFromTop (42)); sb.removeFromTop (4); }
+        kbToggle.setBounds (sb.removeFromBottom (32));
+        sb.removeFromBottom (10);
+        if (buddyOn)
+        {
+            auto b = sb.removeFromBottom (110);
+            buddy.setBounds (b.getCentreX() - 42, b.getBottom() - 105, 84, 105);
+        }
+
+        auto r = full.withTrimmedLeft (16).withTrimmedRight (14);
+        statusArea = r.removeFromBottom (28);
+        hintArea = statusArea.withTrimmedLeft (4);
+        r.removeFromTop (12);
+        headerArea = r.removeFromTop (40);
+        auto header = headerArea;
+        icon (settingsButton, header, 34, 6);
+        icon (detachButton, header, 34, 6);
+        icon (obliterateBtn, header, 34, 14);
+        icon (metroButton, header, 34, 6);
+        pageTitleArea = header.removeFromLeft (juce::jmin (230, header.getWidth() / 3));
+        // navigateur de sons au centre de la barre du haut : c'est ce qu'on touche le plus souvent
+        auto bank = header.withSizeKeepingCentre (juce::jmin (header.getWidth(), 360), 34);
+        saveButton.setBounds (bank.removeFromLeft (34)); bank.removeFromLeft (8);
+        bankPrev.setBounds (bank.removeFromLeft (30)); bank.removeFromLeft (3);
+        bankNext.setBounds (bank.removeFromRight (30)); bank.removeFromRight (3);
+        bankButton.setBounds (bank);
+        r.removeFromTop (12);
+        if (kbShown)
+        {
+            auto keys = r.removeFromBottom (56);
+            keyboard.setBounds (keys);
+            keyboard.setKeyWidth (juce::jmin ((float) keys.getWidth() / 36.0f, 26.0f));
+            r.removeFromBottom (10);
+        }
+        r.removeFromBottom (4);
+        chat.setBounds (buddy.getRight() + 6, juce::jmax (0, buddy.getBottom() - 318), 400, 318);
+        return r;
+    }
+
+    // ---- V3
+    statusArea = full.removeFromBottom (30);
+    headerArea = full.removeFromTop (46);
+    auto header = headerArea.reduced (12, 0);
+    logoArea = header.removeFromLeft (28).withSizeKeepingCentre (26, 26);
+    logoHot.setBounds (logoArea.expanded (6)); logoHot.toFront (false);
+    header.removeFromLeft (12);
+    icon (settingsButton, header, 30, 4);
+    icon (detachButton, header, 30, 4);
+    icon (obliterateBtn, header, 30, 12);
+    icon (metroButton, header, 30, 4);
+    {
+        auto bank = header.removeFromRight (juce::jmin (300, header.getWidth() / 3)).withSizeKeepingCentre (juce::jmin (300, header.getWidth() / 3), 30);
+        saveButton.setBounds (bank.removeFromLeft (30)); bank.removeFromLeft (6);
+        bankPrev.setBounds (bank.removeFromLeft (26)); bank.removeFromLeft (2);
+        bankNext.setBounds (bank.removeFromRight (26)); bank.removeFromRight (2);
+        bankButton.setBounds (bank);
+        header.removeFromRight (12);
+    }
+    // onglets : toute la largeur entre le logo et le bouton d enregistrer (place répartie selon la longueur du nom)
+    {
+        std::vector<int> ws;
+        int sum = 0;
+        for (auto* t : tabs) { ws.push_back (juce::GlyphArrangement::getStringWidthInt (uiFont (15.0f, juce::Font::bold), t->getButtonText()) + 40); sum += ws.back(); }
+        const int extra = tabs.isEmpty() ? 0 : juce::jmax (0, header.getWidth() - sum) / tabs.size();
+        for (int i = 0; i < tabs.size(); ++i)
+            tabs[i]->setBounds (i == tabs.size() - 1 ? header : header.removeFromLeft (juce::jmin (ws[(size_t) i] + extra, juce::jmax (40, header.getWidth()))));
+    }
+
+    auto st = statusArea.reduced (12, 3);
+    kbToggle.setBounds (st.removeFromRight (120));
+    st.removeFromRight (10);
+    hintArea = st;
+
+    auto r = full.reduced (12, 0).withTrimmedTop (10).withTrimmedBottom (8);
+    // colonne qui défile à droite (effets rapides ou cartes vivantes) + Kick en grand en dessous
+    sideArea = {};
+    if (r.getWidth() >= 940)
+    {
+        sideArea = r.removeFromRight (190);
+        r.removeFromRight (10);
+        auto stripArea = sideArea;
+        if (buddyOn)
+        {
+            buddy.setBounds (sideArea.getCentreX() - 46, sideArea.getBottom() - 115, 92, 115);
+            stripArea.removeFromBottom (122);
+        }
+        for (juce::Component* c : { (juce::Component*) sideFx.get(), (juce::Component*) sideTicker.get() })
+            if (c != nullptr) c->setBounds (stripArea);
+    }
+    else if (buddyOn)
+        buddy.setBounds (statusArea.getRight() - 120 - 12 - 10 - 64, statusArea.getBottom() - 80, 64, 80);
+    updateSideStrip();
+    if (kbShown)
+    {
+        auto keys = r.removeFromBottom (52);
+        keyboard.setBounds (keys);
+        keyboard.setKeyWidth ((float) keys.getWidth() / 36.0f);   // toutes les touches (C2 à C7) remplissent la largeur, pas de vide au bout
+        r.removeFromBottom (8);
+    }
+    chat.setBounds (juce::jmax (0, buddy.getRight() - 400), juce::jmax (0, buddy.getY() - 318), 400, 318);
+    return r;
+}
+
+void VariantEditor::paintShellNew (juce::Graphics& g)
+{
+    const auto tabAccent = tabs.isEmpty() ? Palette::blue : tabs[juce::jlimit (0, tabs.size() - 1, currentTab)]->findColour (juce::TextButton::buttonOnColourId);
+    auto mark = [&g] (juce::Rectangle<float> m, float thick)
+    {
+        juce::Path v;
+        v.startNewSubPath (m.getX(), m.getY()); v.lineTo (m.getCentreX(), m.getBottom()); v.lineTo (m.getRight(), m.getY());
+        g.setGradientFill (juce::ColourGradient (Palette::blue, m.getX(), m.getY(), Palette::pink, m.getRight(), m.getBottom(), false));
+        g.strokePath (v, juce::PathStrokeType (thick, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    };
+    auto status = [&]
+    {
+        g.setColour (Palette::panel);
+        g.fillRect (statusArea);
+        g.setColour (Palette::line.withAlpha (0.8f));
+        g.fillRect (statusArea.getX(), statusArea.getY(), statusArea.getWidth(), 1);
+        // barre d'état : l'aide du réglage survolé (valeur + explication), comme la barre d'aide de FL
+        g.setColour (hintText.isEmpty() ? Palette::dim.withAlpha (0.7f) : Palette::text.withAlpha (0.9f));
+        g.setFont (uiFont (13.0f));
+        g.drawText (hintText.isEmpty() ? fr ("Passe la souris sur un réglage pour voir à quoi il sert") : hintText, hintArea, juce::Justification::centredLeft, true);
+    };
+
+    if (ui::sidebar())
+    {
+        g.setColour (Palette::panel);
+        g.fillRect (sideArea);
+        g.setColour (Palette::line.withAlpha (0.8f));
+        g.fillRect (sideArea.getRight() - 1, 0, 1, sideArea.getHeight());
+        auto lr = logoArea.toFloat();
+        mark (lr.removeFromLeft (lr.getHeight()).reduced (4.0f), 3.2f);
+        lr.removeFromLeft (8.0f);
+        g.setColour (Palette::text.withAlpha (0.92f));
+        g.setFont (uiFont (16.0f, juce::Font::bold).withExtraKerningFactor (0.18f));
+        g.drawText ("VARIANT", lr, juce::Justification::centredLeft, false);
+        // titre de la page ouverte (on sait toujours où on est)
+        if (! tabs.isEmpty())
+        {
+            auto t = pageTitleArea.toFloat();
+            g.setColour (tabAccent);
+            g.fillRoundedRectangle (t.removeFromLeft (4.0f).withSizeKeepingCentre (4.0f, 22.0f), 2.0f);
+            t.removeFromLeft (10.0f);
+            g.setColour (Palette::text);
+            g.setFont (uiFont (21.0f, juce::Font::bold));
+            g.drawFittedText (tabs[currentTab]->getButtonText(), t.toNearestInt(), juce::Justification::centredLeft, 1, 0.7f);
+        }
+        status();
+        return;
+    }
+
+    // V3 : barre du haut et barre d'état pleine largeur, séparées du contenu par un filet
+    g.setColour (Palette::panel);
+    g.fillRect (headerArea);
+    g.setColour (Palette::line.withAlpha (0.8f));
+    g.fillRect (headerArea.getX(), headerArea.getBottom() - 1, headerArea.getWidth(), 1);
+    mark (logoArea.toFloat().reduced (3.0f, 5.0f), 3.0f);
+    status();
 }
 
 // Clavier d'ordinateur : renvoie l'index de la touche (blanches 0..9, noires 0..6)
@@ -2553,7 +3059,10 @@ void VariantEditor::buddySay (const juce::String& title, const juce::String& tex
     bubble.setText (title, text);
     const int h = juce::jmin (260, bubble.idealHeight (w));
     const auto b = buddy.getBounds();
-    bubble.setBounds (b.getRight() - w, b.getY() - h + 6, w, h);
+    bubble.tailLeft = ui::sidebar();   // V2 : Kick est dans la barre latérale, la bulle s ouvre à sa droite
+    if (bubble.tailLeft) bubble.setBounds (b.getRight() - 4, juce::jmax (0, b.getBottom() - h - 10), w + 10, h);
+    else if (ui::flat()) bubble.setBounds (b.getRight() + 4 - w, b.getY() - h + 2, w, h);   // V3 : Kick miniature dans la barre d état
+    else bubble.setBounds (b.getRight() - w, b.getY() - h + 6, w, h);
     bubble.setVisible (true);
     bubble.toFront (false);
     buddy.toFront (false);
@@ -2755,13 +3264,17 @@ void VariantEditor::startTour()
         { 0, [reveal, &sc] { return reveal (&sc, sc.glideCard); },
           fr ("Slide / Glide"), fr ("Pour les 808 qui glissent : mets Legato et fais se chevaucher deux notes dans FL. Temps = durée du glissement.") },
         { 0, [rectOf, &sc] { return rectOf (sc.sampleCard.get()); },
-          fr ("Sample"), fr ("Comme le Sampler de FL : départ, longueur, fondus, inverser, couper le blanc, et les Loop points pour faire tenir un son à l'infini.") },
+          fr ("Sample"), fr ("Départ, longueur et fondus de ton son, Inverser pour le jouer à l'envers. Active Boucle : les réglages de boucle apparaissent pour faire tenir le son à l'infini.") },
         { 0, [rectOf, &sc] { return rectOf (&sc.hostedBar); },
           fr ("Plugins dans Variant"), fr ("Charge un VST3 (Serum, Zenology…) dans Variant : il joue tes notes, tes accords et ton arpège, et passe dans mes effets.") },
         { 0, [rectOf, &sc] { return rectOf (&sc.takeCard); },
           fr ("Prise"), fr ("Clique Rec et joue : ce que tu joues est enregistré, puis tu glisses le MIDI ou le WAV (avec les effets) direct dans FL.") },
-        { 0, [this] { return keyboard.getBounds(); },
-          fr ("Joue"), fr ("Clique sur ce clavier, ou joue depuis le piano roll de FL Studio.") },
+        { 0, [rectOf, &sc] { return rectOf (&sc.liveView); },
+          fr ("En direct"), fr ("Les notes que joue le piano roll de ton logiciel (FL, Ableton, Logic…) défilent ici en direct, pendant la lecture.") },
+        { 0, [this] { return sideFx != nullptr ? sideFx->getBounds() : juce::Rectangle<int>(); },
+          fr ("Effets rapides"), fr ("Sur Son, Arpège et Synthé, la colonne de droite fait défiler les effets : clique « + » pour en ajouter un sans changer de page.") },
+        { 0, [this] { return kbToggle.getBounds().expanded (3); },
+          fr ("Joue"), fr ("Clique n'importe où dans le plugin : ton clavier d'ordinateur joue des notes. « Clavier » affiche un piano en bas, et le piano roll de ton logiciel marche aussi.") },
         // ---- onglets
         { -1, [this] { return tabs.getFirst()->getBounds().getUnion (tabs.getLast()->getBounds()).expanded (4); },
           fr ("Les onglets"), fr ("Son, Effets, Accords & MIDI, Arpège, Sampler, Synthé : un outil par onglet. Laisse ta souris sur un bouton, je t'explique à quoi il sert.") },
@@ -2770,6 +3283,8 @@ void VariantEditor::startTour()
           fr ("Les effets"), fr ("21 effets : glisse une tuile dans ta chaîne (6 places). Chaque effet a ses presets, des flèches pour passer au suivant et un bouton Hasard.") },
         { 1, [rectOf, &fc] { return rectOf (&fc.randChain); },
           fr ("Chaîne au hasard"), fr ("Une chaîne d'effets complète dans un style (lo-fi, rêveur, agressif, glitch…) en un clic. Ils existent aussi en plugins séparés pour le mixer de FL.") },
+        { 1, [this] { return sideTicker != nullptr ? sideTicker->getBounds() : juce::Rectangle<int>(); },
+          fr ("Colonne de raccourcis"), fr ("Elle défile toute seule, la molette la fait défiler. Chaque carte sert à quelque chose : volume de sortie, tempo de Variant, tonalité et gamme du clavier, arpège, variations, métronome, thème (flèches ‹ ›).") },
         // ---- Accords & MIDI
         { 2, [reveal, &cc] { return reveal (&cc, cc.genCard); },
           fr ("Générateur d'accords"), fr ("Choisis une ambiance et clique « Générer une progression ». Variété et Hors gamme rendent les accords plus surprenants, « Surprends-moi » tire tout au hasard.") },
@@ -2781,14 +3296,16 @@ void VariantEditor::startTour()
         { 3, [this, rectOf] { return rectOf (&arpPage->randAll).getUnion (rectOf (&arpPage->randPattern)); },
           fr ("Arpège"), fr ("Tiens des notes, ça joue en rythme calé sur FL. En panne d'idées ? « Tout au hasard ».") },
         { 4, [this, rectOf] { return rectOf (&toolsPage->content.slicerCard).getIntersection (pageArea); },
-          fr ("Sampler & slicer"), fr ("Glisse un sample : tempo, tonalité et découpe en tranches d'un coup. Joue les chops au clavier, enregistre-les et exporte-les.") },
+          fr ("Sampler & slicer"), fr ("Glisse un sample : tempo, tonalité et découpe en tranches d'un coup. Chaque pad montre la touche de ton clavier qui le joue. « Retirer » enlève le sample.") },
         { 5, [this] { return pageArea.withHeight (juce::jmin (pageArea.getHeight(), 340)); },
-          fr ("Synthé"), fr ("Un synthé à tables d'ondes façon Serum : 2 oscillateurs, sub, bruit, filtre, 3 enveloppes, 4 LFO. Clic droit sur un potard pour le moduler, « Hasard » pour un son tout fait.") },
+          fr ("Synthé"), fr ("Un synthé à tables d'ondes. En mode Simple : oscillateur, filtre, enveloppe et jeu pour créer vite. « Avancé » ouvre tout (2e oscillateur, sub, bruit, LFO, modulations). « Hasard » pour un son tout fait.") },
         // ---- en-tête
         { -1, [this] { return metroButton.getBounds().getUnion (saveButton.getBounds()).expanded (3); },
           fr ("Métronome et presets"), fr ("Le métronome suit la lecture du plugin (clic droit pour son son). La disquette sauve ton son en preset, rangé dans ta banque.") },
         { -1, [this] { return detachButton.getBounds().getUnion (obliterateBtn.getBounds()).expanded (3); },
           fr ("Détacher et tout effacer"), fr ("⧉ ouvre la page dans sa propre fenêtre à côté de FL. La bombe remet tout à zéro (deux clics, pas de retour en arrière).") },
+        { -1, [this] { return logoHot.getBounds().expanded (3); },
+          fr ("Le V"), fr ("Survole ou clique le V : qui a fait Variant, et les liens Instagram, Spotify et Telegram de @prodbysotam.") },
         { -1, [this] { return settingsButton.getBounds().expanded (3); },
           fr ("Réglages"), fr ("Thème, langue, taille, effets visuels, raccourcis… et « Signaler un bug » si quelque chose ne marche pas : le créateur le reçoit direct.") },
         { 0, [this] { return buddy.getBounds(); },
@@ -3075,3 +3592,10 @@ private:
 };
 
 juce::AudioProcessorEditor* createSingleFxEditor (VariantProcessor& p) { return new SingleFxEditor (p); }
+
+void VariantEditor::showAbout (bool pin)
+{
+    aboutPanel.pinned = pin;
+    const auto at = logoHot.getBounds();
+    aboutPanel.showNear ({ juce::jmax (4, at.getX() - 4), at.getBottom() + 6 });
+}

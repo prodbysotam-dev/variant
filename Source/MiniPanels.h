@@ -115,7 +115,7 @@ public:
     explicit MiniPads (VariantProcessor& p) : proc (p)
     {
         for (int i = 0; i < slicer::padsPerBank; ++i) addAndMakeVisible (pads.add (new SlicePad (proc, i)));
-        for (auto* b : { &kb, &rec }) addAndMakeVisible (b);
+        for (juce::TextButton* b : { (juce::TextButton*) &kb, (juce::TextButton*) &rec }) addAndMakeVisible (b);
         kb.setColour (juce::TextButton::buttonOnColourId, Palette::peach);
         kb.onClick = [this] { proc.kbMode = proc.kbMode == 3 ? 0 : 3; library::settings().setValue ("samplerKbOff", proc.kbMode != 3); refresh(); };
         rec.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffff4d6d));
@@ -155,7 +155,8 @@ private:
 
     VariantProcessor& proc;
     juce::OwnedArray<SlicePad> pads;
-    juce::TextButton kb { fr ("Jouer au clavier") }, rec { fr ("● Rec") };
+    juce::TextButton kb { fr ("Jouer au clavier") };
+    RecDot rec { fr ("● Rec") };
 };
 
 // Fenêtre flottante qui possède son panneau
