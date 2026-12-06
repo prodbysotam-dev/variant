@@ -10,6 +10,8 @@ static void dumpThemeRows (const juce::File& dir, int current);   // outil de de
 extern "C" __declspec(dllimport) short __stdcall VkKeyScanW (wchar_t ch);
 extern "C" __declspec(dllimport) short __stdcall GetAsyncKeyState (int vKey);
 extern "C" __declspec(dllimport) unsigned int __stdcall MapVirtualKeyW (unsigned int uCode, unsigned int uMapType);
+extern "C" __declspec(dllimport) void* __stdcall GetForegroundWindow();
+extern "C" __declspec(dllimport) void* __stdcall GetAncestor (void* hwnd, unsigned int flags);
  #ifndef MAPVK_VSC_TO_VK_EX
   #define MAPVK_VSC_TO_VK_EX 3
  #endif
@@ -305,20 +307,20 @@ void WaveformView::paint (juce::Graphics& g)
     const auto b = getLocalBounds().toFloat();
 
     g.setColour (Palette::panel);
-    g.fillRoundedRectangle (b, 14.0f);
+    dz::fillRR (g, b, 14.0f);
 
     if (sound == nullptr || ! sound->layers[(size_t) proc.selectedLayer].valid)
     {
         // --- état vide : zone de dépôt
         juce::Path border, dashed;
-        border.addRoundedRectangle (b.reduced (1.5f), 13.0f);
+        dz::addRR (border, b.reduced (1.5f), 13.0f);
         const float dashes[] = { 6.0f, 5.0f };
         juce::PathStrokeType (1.5f).createDashedStroke (dashed, border, dashes, 2);
 
         if (dragOver)
         {
             g.setColour (Palette::blue.withAlpha (0.07f));
-            g.fillRoundedRectangle (b, 14.0f);
+            dz::fillRR (g, b, 14.0f);
         }
 
         const auto accent = dragOver ? Palette::blue : Palette::text.withAlpha (0.75f);
@@ -449,12 +451,10 @@ void WaveformView::paint (juce::Graphics& g)
     if (dragOver)
     {
         g.setColour (Palette::blue);
-        g.drawRoundedRectangle (b.reduced (1.0f), 14.0f, 2.0f);
+        dz::drawRR (g, b.reduced (1.0f), 14.0f, 2.0f);
     }
 
-    g.setColour (Palette::dim.withAlpha (0.8f));
-    g.setFont (uiFont (11.0f));
-    g.drawText (fr ("Glisse un autre son pour remplacer"), b.reduced (14.0f, 8.0f), juce::Justification::topRight);
+    // (plus de petit « Glisse un autre son pour remplacer » en haut à droite : il passait sous la forme d onde et les repères)
 }
 
 
@@ -468,8 +468,10 @@ VariantEditor::VariantEditor (VariantProcessor& p)
     addMouseListener (&automationClicks, true);
     // préférences globales (langue, taille, thème)
     auto& st = library::settings();
+    if (design::id == 1 && ! proc.foldsClosedOnce) { fold::closeAll(); proc.foldsClosedOnce = true; }
     i18n::current().store (st.getIntValue ("language", i18n::systemDefault()));
-    if (st.containsKey ("theme")) proc.themeIndex = st.getIntValue ("theme", proc.themeIndex);
+    if (design::on()) proc.themeIndex = themes::savedIndex (st, themes::designIndex());
+    else if (st.containsKey ("theme")) proc.themeIndex = themes::savedIndex (st, proc.themeIndex);
     if (telemetry::devEnv ("VARIANT_THEME", {}).isNotEmpty()) proc.themeIndex = telemetry::devEnv ("VARIANT_THEME", "0").getIntValue();   // outil de dev : captures par thème
     uiScale = (float) st.getDoubleValue ("uiScale", 1.25);
     {
@@ -486,6 +488,10 @@ VariantEditor::VariantEditor (VariantProcessor& p)
     setLookAndFeel (&lnf);
     addAndMakeVisible (root);
     root.addMouseListener (&touch, true);
+    root.addMouseListener (&hoverWatch, true);
+    // un clic n'importe où dans le plugin lui rend le clavier d'ordinateur (sinon FL le garde et joue les couches à la place des pads)
+    clickFocus.fn = [this] { if (! ownsKeyboardFocus()) grabKeyboardFocus(); };
+    root.addMouseListener (&clickFocus, true);
     // logo V : survol ou clic = petit panneau (Variant, designed by @prodbysotam, Instagram / Spotify / Telegram)
     root.addAndMakeVisible (logoHot);
     root.addChildComponent (aboutPanel);
@@ -830,6 +836,7 @@ VariantEditor::VariantEditor (VariantProcessor& p)
             dir.createDirectory();
             dumpThemeRows (dir, proc.themeIndex);
         }
+        if (telemetry::devEnv ("VARIANT_SNAP_GEN", {}).isNotEmpty()) proc.regenerateGuide (true);   // outil de dev : une progression dans le piano roll
         juce::Component::SafePointer<VariantEditor> self (this);
         if (const auto sz = telemetry::devEnv ("VARIANT_SNAP_SIZE", {}); sz.isNotEmpty())   // taille imposée (test de l étirement)
             juce::Timer::callAfterDelay (300, [self, sz] { if (self != nullptr) self->setSize (sz.upToFirstOccurrenceOf (",", false, false).getIntValue(), sz.fromFirstOccurrenceOf (",", false, false).getIntValue()); });
@@ -866,6 +873,144 @@ VariantEditor::VariantEditor (VariantProcessor& p)
                     if (os.openedOk()) { os.setPosition (0); os.truncate(); juce::PNGImageFormat().writeImageToStream (img, os); }
                 });
             });
+        if (design::orbit())   // D : le Labo rempli, puis la barre de commande
+            juce::Timer::callAfterDelay (1500 + 6 * 900 + 300, [self]
+            {
+                if (self == nullptr || self->lab == nullptr) return;
+                self->showTab (0);
+                self->lab->roll();
+                self->lab->moveTo (0.62f, 0.38f);
+                auto shot = [self] (const char* name)
+                {
+                    const juce::File dir (telemetry::devEnv ("VARIANT_SNAPSHOT", {}));
+                    auto img = self->createComponentSnapshot (self->getLocalBounds(), true, 1.0f);
+                    juce::FileOutputStream os (dir.getChildFile (name));
+                    if (os.openedOk()) { os.setPosition (0); os.truncate(); juce::PNGImageFormat().writeImageToStream (img, os); }
+                };
+                juce::Timer::callAfterDelay (400, [self, shot]
+                {
+                    if (self == nullptr) return;
+                    shot ("orbit_lab.png");
+                    self->openCommandBar();
+                    self->cmdBar->setQuery ("e");
+                    juce::Timer::callAfterDelay (300, [self, shot] { if (self != nullptr) shot ("orbit_cmd.png"); });
+                });
+            });
+    }
+    if (telemetry::devEnv ("VARIANT_SNAP_SCRIPT", {}).isNotEmpty())   // outil de dev : suite d'actions + images (« tab 4; detach 4; shot a; dump a; scale 100 »)
+    {
+        auto cmds = std::make_shared<juce::StringArray>();
+        cmds->addTokens (telemetry::devEnv ("VARIANT_SNAP_SCRIPT", {}), ";", "\"");
+        cmds->trim(); cmds->removeEmptyStrings();
+        juce::Component::SafePointer<VariantEditor> self (this);
+        auto step = std::make_shared<std::function<void (int)>>();
+        *step = [self, cmds, step] (int i)
+        {
+            if (self == nullptr) return;
+            if (i >= cmds->size()) { juce::JUCEApplicationBase::quit(); return; }
+            const auto c = (*cmds)[i];
+            const auto verb = c.upToFirstOccurrenceOf (" ", false, false);
+            const auto arg = c.fromFirstOccurrenceOf (" ", false, false).trim();
+            const juce::File dir (telemetry::devEnv ("VARIANT_SNAP_DIR", juce::File::getSpecialLocation (juce::File::tempDirectory).getFullPathName()));
+            dir.createDirectory();
+            int wait = 700;
+            if (verb == "tab") self->showTab (arg.getIntValue());
+            else if (verb == "detach") self->detachPage (arg.getIntValue());
+            else if (verb == "reattach") self->reattachPage (arg.getIntValue());
+            else if (verb == "scale") self->setScale ((float) arg.getIntValue() / 100.0f);
+            else if (verb == "size") self->setSize (arg.upToFirstOccurrenceOf (",", false, false).getIntValue(), arg.fromFirstOccurrenceOf (",", false, false).getIntValue());
+            else if (verb == "lang") { i18n::current().store (arg.getIntValue()); self->buildAll(); }
+            else if (verb == "theme") self->applyTheme (arg.getIntValue());
+            else if (verb == "kick") self->setBuddyOn (arg == "on");
+            else if (verb == "wait") wait = arg.getIntValue();
+            else if (verb == "click")   // clique le premier bouton visible dont le texte commence par arg
+            {
+                // « click texte » ou « click texte@2 » (2e bouton dont le texte contient « texte »)
+                const auto want = arg.upToLastOccurrenceOf ("@", false, false).isNotEmpty() && arg.containsChar ('@') ? arg.upToLastOccurrenceOf ("@", false, false) : arg;
+                int skipN = arg.containsChar ('@') ? juce::jmax (0, arg.fromLastOccurrenceOf ("@", false, false).getIntValue() - 1) : 0;
+                std::function<juce::Button* (juce::Component&)> find = [&] (juce::Component& comp) -> juce::Button*
+                {
+                    for (auto* ch : comp.getChildren())
+                    {
+                        if (! ch->isShowing()) continue;
+                        if (auto* b = dynamic_cast<juce::Button*> (ch)) if (b->getButtonText().trim().containsIgnoreCase (want) && skipN-- == 0) return b;
+                        if (auto* f = find (*ch)) return f;
+                    }
+                    return nullptr;
+                };
+                if (auto* b = find (*self)) b->triggerClick();
+            }
+            else if (verb == "load")   // charge un son dans la couche 1
+                self->proc.loadSample (juce::File (arg), 0);
+            else if (verb == "slice") self->proc.loadSliceFile (juce::File (arg));
+           #if ! VARIANT_PUBLIC
+            else if (verb == "stats") { self->statsPanel.setBounds (self->root.getLocalBounds()); self->statsPanel.openTab (arg.getIntValue()); }
+           #endif
+            else if (verb == "update") self->updateBanner.checkNow();
+            else if (verb == "clickxy")   // clic à un point de la fenêtre (« clickxy 390,435 »)
+            {
+                const juce::Point<float> pt ((float) arg.upToFirstOccurrenceOf (",", false, false).getIntValue(), (float) arg.fromFirstOccurrenceOf (",", false, false).getIntValue());
+                if (auto* comp = self->getComponentAt (pt.roundToInt()))
+                {
+                    const auto lp = comp->getLocalPoint (self.getComponent(), pt);
+                    auto src = juce::Desktop::getInstance().getMainMouseSource();
+                    const auto now = juce::Time::getCurrentTime();
+                    const juce::MouseEvent e (src, lp, juce::ModifierKeys(), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, comp, comp, now, lp, now, 1, false);
+                    comp->mouseDown (e);
+                    comp->mouseUp (e);
+                    if (auto* b = dynamic_cast<juce::Button*> (comp)) b->triggerClick();
+                }
+            }
+            else if (verb == "kicksay") self->buddySay (fr ("Salut le sang"), self->pageHelp (self->currentTab));
+            else if (verb == "grab")   // « grab mp3 <lien> » : télécharge, journal dans grab.log, attend la fin
+            {
+                auto job = std::make_shared<grab::Job>();
+                const auto logf = dir.getChildFile ("grab.log");
+                job->start (arg.fromFirstOccurrenceOf (" ", false, false).trim(), arg.startsWith ("mp3"));
+                logf.appendText ("=== " + c + "\n");
+                auto last = std::make_shared<juce::String>();
+                auto poll = std::make_shared<std::function<void()>>();
+                *poll = [job, logf, last, poll, step, i]
+                {
+                    const auto m = juce::String (job->state()) + " " + job->message();
+                    if (m != *last) { logf.appendText (juce::Time::getCurrentTime().toString (false, true) + " " + m + "\n"); *last = m; }
+                    if (job->isThreadRunning()) { juce::Timer::callAfterDelay (400, [poll] { (*poll)(); }); return; }
+                    logf.appendText ("RESULT state=" + juce::String (job->state()) + " files=" + juce::String (job->fileCount()) + " first=" + job->file().getFullPathName()
+                                     + " size=" + juce::String (job->file().getSize()) + " folder=" + job->resultFolder().getFullPathName() + "\n");
+                    juce::Timer::callAfterDelay (100, [step, i] { (*step) (i + 1); });
+                };
+                juce::Timer::callAfterDelay (400, [poll] { (*poll)(); });
+                return;
+            }
+            else if (verb == "shot")
+            {
+                auto img = self->createComponentSnapshot (self->getLocalBounds(), true, 1.0f);
+                juce::FileOutputStream os (dir.getChildFile (arg + ".png"));
+                if (os.openedOk()) { os.setPosition (0); os.truncate(); juce::PNGImageFormat().writeImageToStream (img, os); }
+            }
+            else if (verb == "dump")
+            {
+                // tous les éléments visibles : classe, texte, position dans la fenêtre
+                juce::String out;
+                std::function<void (juce::Component&, int)> walk = [&] (juce::Component& comp, int depth)
+                {
+                    for (auto* ch : comp.getChildren())
+                    {
+                        if (! ch->isVisible() || ch->getWidth() <= 0 || ch->getHeight() <= 0) continue;
+                        const auto r = self->getLocalArea (ch, ch->getLocalBounds());
+                        juce::String txt;
+                        if (auto* b = dynamic_cast<juce::Button*> (ch)) txt = b->getButtonText();
+                        out << juce::String::repeatedString ("  ", depth) << typeid (*ch).name() << " \"" << txt << "\" "
+                            << r.getX() << "," << r.getY() << " " << r.getWidth() << "x" << r.getHeight() << "\n";
+                        walk (*ch, depth + 1);
+                    }
+                };
+                walk (*self, 0);
+                dir.getChildFile (arg + ".txt").replaceWithText (out);
+            }
+            juce::Timer::callAfterDelay (wait, [step, i] { (*step) (i + 1); });
+        };
+        juce::Timer::callAfterDelay (1800, [step] { (*step) (0); });
     }
     if (telemetry::devEnv ("VARIANT_SELFTEST", {}).isNotEmpty())   // outil de dev : automation du synthé / des VST, visualiseur de l'arpège
     {
@@ -1112,7 +1257,7 @@ VariantEditor::VariantEditor (VariantProcessor& p)
     proc.onSoundFontDropped = [this] (const juce::File& f, int layer)
     {
         auto sf = std::make_shared<sf2::File>();
-        if (! sf->open (f)) { sayQuote(); return; }
+        if (! sf->open (f)) { buddySay ({}, fr ("Ce fichier .sf2 ne s'ouvre pas : il est peut-être abîmé.")); return; }
         const auto& ps = sf->getPresets();
         juce::PopupMenu m;
         m.addSectionHeader (f.getFileNameWithoutExtension() + juce::String::fromUTF8 ("  ·  choisis un preset"));
@@ -1129,16 +1274,14 @@ VariantEditor::VariantEditor (VariantProcessor& p)
                     safe->repaint();
             });
     };
-    buddyOn = st.getBoolValue ("buddy", true);
+    buddyOn = st.getBoolValue ("kickOn", false);   // Kick est éteint de base (trop bavard pour beaucoup) : on l'allume dans les réglages
     buddy.setTooltip ({});
     buddy.setSkin (st.getIntValue ("buddySkin", 0));
     buddy.onClick = [this]
     {
         // clic sur Kick : on ouvre / ferme la discussion
         const double now = juce::Time::getMillisecondCounterHiRes();
-        if (now - lastBuddyClick < 700.0) { if (++buddySpam >= 3) { buddySpam = 0; chat.setVisible (false);
-            static const char* spam[] = { "Arrête de me cliquer dessus, ça chatouille.", "Encore un clic et je me barre.", "T'es en train de tester ma patience là ?", "Je suis pas un bouton hein. Enfin si. Mais quand même." };
-            sayQuote(); muteTicks = 60; lastBuddyClick = now; return; } }
+        if (now - lastBuddyClick < 700.0) { if (++buddySpam >= 3) { buddySpam = 0; chat.setVisible (false); lastBuddyClick = now; return; } }   // clics en rafale : il se tait
         else buddySpam = 0;
         lastBuddyClick = now;
         if (chat.isVisible()) { chat.setVisible (false); return; }
@@ -1277,7 +1420,6 @@ void VariantEditor::sayTip()
             "Tu peux étirer la fenêtre du plugin comme tu veux. Tout se réarrange.",
             "F1 = la liste des raccourcis clavier. Pour les pros.",
             "Les catégories de la bibliothèque : la recherche marche aussi sur leurs noms." };
-        static const char* intros[] = { "Petit tips", "Écoute bien", "Le move", "Entre nous", "Cadeau", "Trust", "Le savais-tu", "Astuce" };
         constexpr int n = (int) (sizeof (tips) / sizeof (tips[0]));
         // toutes les astuces passent avant qu'une revienne (ordre mélangé, sans répétition)
         if (tipOrder.empty() || tipIndex >= (int) tipOrder.size())
@@ -1291,9 +1433,8 @@ void VariantEditor::sayTip()
             tipIndex = 0;
         }
         const int t = tipOrder[(size_t) tipIndex];
-        const int in = juce::Random::getSystemRandom().nextInt (8);
-        if (chat.isVisible()) chat.say (fr (intros[in]), fr (tips[t]));
-        else buddySay (fr (intros[in]), fr (tips[t]));
+        if (chat.isVisible()) chat.say (fr ("Astuce"), fr (tips[t]));
+        else buddySay (fr ("Astuce"), fr (tips[t]));
         ++tipIndex;
     }
 }
@@ -1306,7 +1447,7 @@ void VariantEditor::initObliterate()
     obliterateBtn.setTooltip (fr ("OBLITERATE : explose tout et remet le plugin à zéro, comme si tu venais de l'ouvrir. Clique deux fois."));
     obliterateBtn.onArm = [this]
     {
-        if (buddyOn) buddySay (fr ("Attends attends…"), fr ("T'es sûr ? Reclique sur la bombe et tout part en fumée. Pas de retour en arrière."));
+        if (buddyOn) buddySay (fr ("Tout effacer ?"), fr ("Reclique sur la bombe pour tout remettre à zéro. Pas de retour en arrière."));
     };
     obliterateBtn.onFire = [this]
     {
@@ -1326,7 +1467,7 @@ void VariantEditor::initObliterate()
     };
     boom.onDone = [this]
     {
-        if (buddyOn) { buddySay (fr ("Session pulvérisée."), fr ("Page blanche, on repart de zéro. Ça arrive aux meilleurs.")); muteTicks = 100; }
+        if (buddyOn) { buddySay (fr ("Tout est effacé"), fr ("Page blanche : tu repars de zéro.")); muteTicks = 100; }
     };
     root.addAndMakeVisible (obliterateBtn);
     root.addChildComponent (boom);
@@ -1416,6 +1557,7 @@ void VariantEditor::styleKeyboard()
 
 void VariantEditor::buildAll()
 {
+    if (sidePane != nullptr) sidePane->setItems ({});   // refonte : les réglages prêtés au panneau latéral reviennent avant de recréer les pages
     // les pages détachées sont recréées puis redétachées (thème / langue)
     int mask = 0;
     for (int i = 0; i < numPages; ++i)
@@ -1448,6 +1590,12 @@ void VariantEditor::buildAll()
                                       "Synthé : sound design façon Serum (tables d'ondes, filtre, enveloppes, LFO, modulations)" };
         t->setTooltip (fr (tips[i]));
         root.addAndMakeVisible (t);
+    }
+    if (design::on() && tabs.size() > 5)
+    {
+        // refonte : 4 espaces de travail. « Notes » réunit accords, piano roll et arpège ; le synthé est une source de « Son »
+        tabs[2]->setButtonText (fr ("Notes"));
+        tabs[2]->setTooltip (fr ("Notes : génère une progression et retouche-la dans le piano roll"));
     }
 
     themeBox.clear (juce::dontSendNotification);
@@ -1526,6 +1674,77 @@ void VariantEditor::buildAll()
         root.addChildComponent (c);
         c->setBounds (pageArea);
     }
+    if (design::on())
+    {
+        // refonte : panneau latéral (couches + synthé + plugins · générateur · chaîne d'effets)
+        sidePane = std::make_unique<workspace::SidePane>();
+        root.addChildComponent (*sidePane);
+        synthRow = std::make_unique<workspace::SynthRow> (proc);
+        synthRow->onOpen = [this] { showTab (5); };
+        synthRow->isOpen = [this] { return currentTab == 5; };
+        // plugins VST : en évidence dans le panneau de la page Son (ouvrir / ajouter, et la fenêtre de chacun)
+        pluginsPane = std::make_unique<workspace::PluginsPane> (proc);
+        pluginsPane->onAdd = [this] (juce::Component* anchor) { soundPage->content.hostedBar.showAddMenu (anchor); };
+        pluginsPane->onOpen = [this] (int s) { soundPage->content.hostedBar.openSlot (s); };
+        pluginsPane->onHeightChanged = [this] { if (sidePane != nullptr) sidePane->relayout(); };
+        pluginsPane->onRemoved = [this] { soundPage->content.resized(); soundPage->content.repaint(); };
+        // Rec : directement dans le panneau (Son, Notes, Arpège) au lieu de descendre le chercher dans la page
+        sideTake = std::make_unique<TakeCard> (proc, false, true);
+        sideArpTake = std::make_unique<TakeCard> (proc, true, true);
+        fxLane = std::make_unique<workspace::FxLane> (proc);
+        fxLane->onOpen = [this] (int s) { fxPage->content.openOnly (s); showTab (1); };
+        fxLane->onChanged = [this] { fillSidePane (true); };
+        for (auto* c : soundPage->content.chips)
+        {
+            auto old = c->onSelect;
+            c->onSelect = [this, old] (int l) { if (old) old (l); if (currentTab != 0) showTab (0); fillSidePane(); };
+        }
+        {
+            auto old = soundPage->content.hostedBar.onHeightChanged;
+            soundPage->content.hostedBar.onHeightChanged = [this, old] { if (old) old(); if (sidePane != nullptr) sidePane->relayout(); };
+        }
+        for (auto* b : { &notesProgBtn, &notesArpBtn })
+        {
+            b->setClickingTogglesState (false);
+            b->setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+        }
+        notesProgBtn.setButtonText (fr ("Progression"));
+        notesArpBtn.setButtonText (fr ("Arpège"));
+        notesProgBtn.setTooltip (fr ("Générateur d'accords et piano roll"));
+        notesArpBtn.setTooltip (fr ("Arpège : tiens des notes, il joue en rythme"));
+        notesProgBtn.onClick = [this] { showTab (2); };
+        notesArpBtn.onClick = [this] { showTab (3); };
+        addFxBtn.setButtonText ("+  " + fr ("Ajouter un effet"));
+        addFxBtn.getProperties().set ("primary", true);
+        addFxBtn.setTooltip (fr ("Ouvre la liste des effets : clique sur un effet pour l'ajouter au bout de ta chaîne"));
+        addFxBtn.onClick = [this] { fxPage->content.setPaletteOpen (true); showTab (1); };
+        sideKey = {};
+    }
+    if (design::orbit() && lab == nullptr)
+    {
+        // D : colonne Labo (Morph + Remonter le temps), pilule de recherche, barre de commande
+        lab = std::make_unique<orbit::Lab> (proc);
+        lab->onLayout = [this] { layoutRoot(); root.repaint(); };
+        lab->onTravelled = [this] { paramSnap.clear(); paramPending = false; };
+        lab->onToast = [this] (const juce::String& t) { toast (t); };
+        cmdBar = std::make_unique<orbit::CommandBar>();
+        cmdBar->onClosed = [this] { grabKeyboardFocus(); };
+        searchPill.onClick = [this] { openCommandBar(); };
+        labBtn.setClickingTogglesState (false);
+        labBtn.setTooltip (fr ("Afficher / cacher le Labo (Morph et Remonter le temps)"));
+        labBtn.onClick = [this] { fold::setOpen ("lab.col", ! fold::isOpen ("lab.col", true)); layoutRoot(); root.repaint(); };
+    }
+    if (lab != nullptr)
+    {
+        // macros : recréées avec les pages (elles suivent le thème et la langue)
+        macros = std::make_unique<orbit::Macros> (proc);
+        macros->onLayout = [this] { layoutRoot(); root.repaint(); };
+        root.addAndMakeVisible (*macros);
+        root.addChildComponent (*lab);
+        root.addAndMakeVisible (searchPill);
+        root.addAndMakeVisible (labBtn);
+        root.addChildComponent (*cmdBar);
+    }
     root.addChildComponent (*libraryPanel);
     sparkles = std::make_unique<SparkleOverlay> (proc);
     root.addAndMakeVisible (*sparkles);
@@ -1539,6 +1758,10 @@ void VariantEditor::buildAll()
     root.addChildComponent (help);
     root.addChildComponent (statsPanel);   // Réglages > Statistiques de Variant
     root.addChildComponent (reportPanel);
+    root.addChildComponent (updateBanner);
+   #if ! VARIANT_PUBLIC
+    statsPanel.updatesPane = &publishPane;
+   #endif
     reportPanel.hostName = juce::PluginHostType().getHostDescription() + juce::String (" (") + juce::AudioProcessor::getWrapperTypeDescription (processor.wrapperType) + ")";
     root.addChildComponent (handleGate);   // 1er lancement : @ Instagram (toujours au-dessus)
     root.addChildComponent (blockedScreen);   // Variant désactivé pour ce @
@@ -1621,7 +1844,7 @@ static juce::Image themeCard (int index)
     juce::Image img (juce::Image::ARGB, W, H, true, juce::SoftwareImageType());   // image logicielle (voir themePreview)
     juce::Graphics g (img);
     const juce::Rectangle<float> r (1.0f, 1.0f, (float) W - 2.0f, (float) H - 2.0f);
-    juce::Path clip; clip.addRoundedRectangle (r, 7.0f);
+    juce::Path clip; dz::addRR (clip, r, 7.0f);
     g.saveState();
     g.reduceClipRegion (clip);
     g.setColour (C (0)); g.fillRect (r);
@@ -1635,9 +1858,9 @@ static juce::Image themeCard (int index)
     for (int k = 0; k < 5; ++k)
     {
         g.setColour (C (4).withAlpha (k == 0 ? 0.9f : 0.35f));
-        g.fillRoundedRectangle (17.0f + k * 22.0f, 5.0f, 16.0f, 3.0f, 1.5f);
+        dz::fillRR (g, 17.0f + k * 22.0f, 5.0f, 16.0f, 3.0f, 1.5f);
     }
-    g.setColour (C (6)); g.fillRoundedRectangle (17.0f, 10.5f, 16.0f, 1.6f, 0.8f);
+    g.setColour (C (6)); dz::fillRR (g, 17.0f, 10.5f, 16.0f, 1.6f, 0.8f);
     // deux cartes : un potard, une barre remplie, une forme d'onde
     auto body = r.withTrimmedTop (17.0f).reduced (5.0f, 0.0f).withTrimmedBottom (4.0f);
     auto side = body.removeFromRight (30.0f);
@@ -1646,10 +1869,10 @@ static juce::Image themeCard (int index)
     body.removeFromTop (4.0f);
     for (auto card : { c1, body })
     {
-        g.setColour (C (1).withAlpha (0.93f)); g.fillRoundedRectangle (card, 4.0f);
-        g.setColour (C (3)); g.drawRoundedRectangle (card.reduced (0.5f), 4.0f, 0.8f);
+        g.setColour (C (1).withAlpha (0.93f)); dz::fillRR (g, card, 4.0f);
+        g.setColour (C (3)); dz::drawRR (g, card.reduced (0.5f), 4.0f, 0.8f);
     }
-    g.setColour (C (7)); g.fillRoundedRectangle (c1.getX() + 5.0f, c1.getY() + 4.0f, 18.0f, 2.5f, 1.2f);
+    g.setColour (C (7)); dz::fillRR (g, c1.getX() + 5.0f, c1.getY() + 4.0f, 18.0f, 2.5f, 1.2f);
     {
         const auto kc = juce::Point<float> (c1.getX() + 16.0f, c1.getCentreY() + 3.0f);
         juce::Path ring; ring.addCentredArc (kc.x, kc.y, 8.0f, 8.0f, 0.0f, -2.4f, 2.4f, true);
@@ -1667,13 +1890,13 @@ static juce::Image themeCard (int index)
     }
     {
         auto bar = body.reduced (6.0f, 0.0f).withSizeKeepingCentre (body.getWidth() - 12.0f, 7.0f);
-        g.setColour (C (4).withAlpha (0.1f)); g.fillRoundedRectangle (bar, 3.5f);
-        g.setColour (C (9)); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * 0.62f), 3.5f);
+        g.setColour (C (4).withAlpha (0.1f)); dz::fillRR (g, bar, 3.5f);
+        g.setColour (C (9)); dz::fillRR (g, bar.withWidth (bar.getWidth() * 0.62f), 3.5f);
     }
-    g.setColour (C (2).withAlpha (0.93f)); g.fillRoundedRectangle (side, 4.0f);
-    for (int k = 0; k < 3; ++k) { g.setColour (C (6 + k * 2).withAlpha (0.8f)); g.fillRoundedRectangle (side.getX() + 4.0f, side.getY() + 4.0f + k * 17.0f, side.getWidth() - 8.0f, 13.0f, 2.5f); }
+    g.setColour (C (2).withAlpha (0.93f)); dz::fillRR (g, side, 4.0f);
+    for (int k = 0; k < 3; ++k) { g.setColour (C (6 + k * 2).withAlpha (0.8f)); dz::fillRR (g, side.getX() + 4.0f, side.getY() + 4.0f + k * 17.0f, side.getWidth() - 8.0f, 13.0f, 2.5f); }
     g.restoreState();
-    g.setColour (C (3).brighter (0.4f)); g.drawRoundedRectangle (r, 7.0f, 1.0f);
+    g.setColour (C (3).brighter (0.4f)); dz::drawRR (g, r, 7.0f, 1.0f);
     cache[index] = img;
     return img;
 }
@@ -1687,8 +1910,8 @@ struct ThemeMenuItem : public juce::PopupMenu::CustomComponent
     {
         auto r = getLocalBounds().toFloat().reduced (4.0f, 3.0f);
         g.setColour (Palette::text.withAlpha (isItemHighlighted() ? 0.10f : (ticked ? 0.06f : 0.025f)));
-        g.fillRoundedRectangle (r, 8.0f);
-        if (ticked) { g.setColour (Palette::pink); g.fillRoundedRectangle (r.getX(), r.getY() + 10.0f, 3.0f, r.getHeight() - 20.0f, 1.5f); }
+        dz::fillRR (g, r, 8.0f);
+        if (ticked) { g.setColour (Palette::pink); dz::fillRR (g, r.getX(), r.getY() + 10.0f, 3.0f, r.getHeight() - 20.0f, 1.5f); }
         const auto img = themeCard (index);
         g.setOpacity (1.0f);
         g.drawImage (img, juce::Rectangle<float> ((float) img.getWidth(), (float) img.getHeight()).withPosition (r.getX() + 8.0f, r.getCentreY() - img.getHeight() * 0.5f), juce::RectanglePlacement::stretchToFit);
@@ -1731,7 +1954,7 @@ static juce::Image themePreview (int index)
     juce::Image img (juce::Image::ARGB, 44, 26, true, juce::SoftwareImageType());
     juce::Graphics g (img);
     const juce::Rectangle<float> r (1.0f, 1.0f, 42.0f, 24.0f);
-    juce::Path clip; clip.addRoundedRectangle (r, 5.0f);
+    juce::Path clip; dz::addRR (clip, r, 5.0f);
     g.reduceClipRegion (clip);
     g.setGradientFill (juce::ColourGradient (C (1), 0.0f, 0.0f, C (0), 0.0f, 26.0f, false));
     g.fillRect (r);
@@ -1751,7 +1974,7 @@ static juce::Image themePreview (int index)
         g.setColour (juce::Colour (0xffffc04a)); g.fillEllipse (26.0f, 3.0f, 12.0f, 12.0f);
         juce::Path dune; dune.startNewSubPath (0.0f, 26.0f); dune.quadraticTo (14.0f, 12.0f, 28.0f, 20.0f); dune.quadraticTo (36.0f, 16.0f, 44.0f, 19.0f); dune.lineTo (44.0f, 26.0f); dune.closeSubPath();
         g.setColour (juce::Colour (0xffd9a05a)); g.fillPath (dune);
-        g.setColour (juce::Colour (0xff4f7a3a)); g.fillRoundedRectangle (9.0f, 8.0f, 3.0f, 12.0f, 1.5f); g.fillRoundedRectangle (5.5f, 11.0f, 3.0f, 5.0f, 1.5f);
+        g.setColour (juce::Colour (0xff4f7a3a)); dz::fillRR (g, 9.0f, 8.0f, 3.0f, 12.0f, 1.5f); dz::fillRR (g, 5.5f, 11.0f, 3.0f, 5.0f, 1.5f);
     }
     else if (nm == "Palestine")
     {
@@ -1784,7 +2007,7 @@ static juce::Image themePreview (int index)
             for (int k = 0; k < 6; ++k)   // petite table de mixage
             {
                 const float hgt = 5.0f + (float) ((k * 7 + (int) nm.length()) % 9);
-                g.setColour (acc (k % 5)); g.fillRoundedRectangle (16.0f + k * 4.5f, 23.0f - hgt, 3.0f, hgt, 1.0f);
+                g.setColour (acc (k % 5)); dz::fillRR (g, 16.0f + k * 4.5f, 23.0f - hgt, 3.0f, hgt, 1.0f);
             }
         }
         else if (nm == "Minuit" || nm == "Aurore")
@@ -1834,7 +2057,7 @@ static juce::Image themePreview (int index)
     {
         g.setColour (C (6 + k)); g.fillEllipse (4.0f + k * 7.0f, 4.0f, 6.0f, 6.0f);
     }
-    g.setColour (C (3)); g.drawRoundedRectangle (r, 5.0f, 1.0f);
+    g.setColour (C (3)); dz::drawRR (g, r, 5.0f, 1.0f);
     cache[index] = img;
     return img;
 }
@@ -1842,7 +2065,7 @@ static juce::Image themePreview (int index)
 void VariantEditor::applyTheme (int index)
 {
     proc.themeIndex = index;
-    library::settings().setValue ("theme", index);
+    themes::storeIndex (library::settings(), index);
     library::settings().saveIfNeeded();
     themes::apply (index);
     lnf.refreshColours();
@@ -1882,7 +2105,16 @@ void VariantEditor::showSettingsMenu()
     juce::PopupMenu m, lang, size, themeM;
     const auto names = i18n::languageNames();
     for (int i = 0; i < names.size(); ++i) lang.addItem (100 + i, names[i], true, i18n::current().load() == i);
-    for (int pct : { 90, 100, 115, 125, 140, 160, 180 }) size.addItem (200 + pct, juce::String (pct) + " %", true, std::abs (uiScale * 100 - pct) < 3);
+    {
+        // identifiants 2000 + % (avant : 200 + %, et 100 % = 300 tombait sur « Effets visuels ») ; une taille plus grande que l écran est grisée
+        const auto ua = screenArea();
+        const float maxScale = juce::jmin ((float) (ua.getHeight() - 60) / (float) minLogH, (float) (ua.getWidth() - 20) / (float) minLogW);
+        for (int pct : { 90, 100, 115, 125, 140, 160, 180 })
+        {
+            const bool fits = (float) pct / 100.0f <= maxScale + 0.005f;
+            size.addItem (2000 + pct, juce::String (pct) + " %" + (fits ? juce::String() : "  (" + fr ("écran trop petit") + ")"), fits, std::abs (uiScale * 100 - pct) < 3);
+        }
+    }
     {
         // thèmes (avant : la liste en haut de la fenêtre) par ordre alphabétique, chacun avec son aperçu
         const auto nms = themes::names();
@@ -1915,13 +2147,14 @@ void VariantEditor::showSettingsMenu()
     m.addItem (5, fr ("Un son chargé au lancement (clic droit sur un son de la banque pour le choisir)"), true, library::settings().getBoolValue ("defaultSoundOn", true));
     m.addItem (6, fr ("Qualité+ : one-shots polis (graves propres, air, dynamique)"), true, library::settings().getBoolValue ("polish", true));
     m.addItem (7, fr ("Effets auto : chaque one-shot arrive avec ses effets (reverb, delay…) s'il en a besoin"), true, library::settings().getBoolValue ("autoFx", true));
-    m.addItem (2, fr ("Guide Kick (petit skateur)"), true, buddyOn);
+    m.addItem (2, "Kick", true, buddyOn);
     juce::PopupMenu skins;
     for (int i : sortedSkins()) skins.addItem (400 + i, fr (buddySkins()[(size_t) i].name), true, buddyOn && buddy.getSkin() == i, skinIcon (i));   // choisir un skin rallume Kick s'il était désactivé
     m.addSubMenu (fr ("Skin de Kick"), skins);
     m.addItem (3, fr ("Visite guidée"));
     m.addItem (1, fr ("Raccourcis clavier") + "  (F1)");
     m.addItem (9, fr ("Signaler un bug") + juce::String::fromUTF8 ("…"));
+    m.addItem (10, fr ("Rechercher une mise à jour") + "  (v" + telemetry::versionString() + ")");
     m.addSeparator();
    #if ! VARIANT_PUBLIC
     m.addItem (8, juce::String::fromUTF8 ("Statistiques de Variant (créateur)…"));
@@ -1930,9 +2163,10 @@ void VariantEditor::showSettingsMenu()
         [safe = juce::Component::SafePointer<VariantEditor> (this)] (int r)
         {
             if (safe == nullptr || r == 0) return;
+            if (r == 10) { safe->updateBanner.checkNow(); return; }
             if (r == 9) { safe->reportPanel.setBounds (safe->root.getLocalBounds()); safe->reportPanel.open(); return; }
             if (r == 8) { safe->statsPanel.setBounds (safe->root.getLocalBounds()); safe->statsPanel.open(); return; }
-            if (r >= 1000) { if (r - 1000 != safe->proc.themeIndex) safe->applyTheme (r - 1000); return; }
+            if (r >= 1000 && r < 2000) { if (r - 1000 != safe->proc.themeIndex) safe->applyTheme (r - 1000); return; }
             if (r == 5) { library::settings().setValue ("defaultSoundOn", ! library::settings().getBoolValue ("defaultSoundOn", true)); library::settings().saveIfNeeded(); return; }
             if (r == 6) { library::settings().setValue ("polish", ! library::settings().getBoolValue ("polish", true)); library::settings().saveIfNeeded(); safe->proc.regenerateVariations (false); return; }
             if (r == 7) { library::settings().setValue ("autoFx", ! library::settings().getBoolValue ("autoFx", true)); library::settings().saveIfNeeded(); return; }
@@ -1948,7 +2182,7 @@ void VariantEditor::showSettingsMenu()
                 library::settings().saveIfNeeded();
             }
             else if (r >= 100 && r < 200) safe->setLanguage (r - 100);
-            else if (r >= 200) safe->setScale ((float) (r - 200) / 100.0f);
+            else if (r >= 2000 && r < 2400) safe->setScale ((float) (r - 2000) / 100.0f);
         });
 }
 
@@ -1958,8 +2192,9 @@ void VariantEditor::showTab (int index)
     currentTab = juce::jlimit (0, numPages - 1, index);
     if (previous == 2 && currentTab != 2 && currentTab != 1 && windows[2] == nullptr && proc.isPreviewing()) proc.previewGuide (false);   // on quitte les accords : ils s'arrêtent
     for (int i = 0; i < tabs.size(); ++i)
-        tabs[i]->setToggleState (i == currentTab, juce::dontSendNotification);
+        tabs[i]->setToggleState (i == (design::on() ? navOf (currentTab) : currentTab), juce::dontSendNotification);
     if (soundPage == nullptr) return;
+    if (design::on()) { layoutRoot(); fillSidePane(); root.repaint(); }   // refonte : le panneau latéral suit l espace ouvert (titre du panneau redessiné : sinon l ancien nom et les anciens boutons restaient affichés)
     for (int i = 0; i < numPages; ++i)
         if (windows[(size_t) i] == nullptr) pageAt (i)->setVisible (currentTab == i);
     placeholder.setVisible (windows[(size_t) currentTab] != nullptr);
@@ -2023,6 +2258,8 @@ bool VariantEditor::keyPressed (const juce::KeyPress& k)
     const bool cmd = k.getModifiers().isCommandDown();
 
     if (help.isVisible() && code == juce::KeyPress::escapeKey) { help.setVisible (false); return true; }
+    if (design::orbit() && cmd && (code == 'K' || code == 'k')) { openCommandBar(); return true; }   // D : barre de commande
+    if (design::orbit() && ! cmd && code == juce::KeyPress::escapeKey && cmdBar != nullptr && cmdBar->isVisible()) { cmdBar->close(); return true; }
     if (code == juce::KeyPress::F1Key) { help.setBounds (root.getLocalBounds()); help.setVisible (! help.isVisible()); help.toFront (false); return true; }
 
     // banque de sons ouverte : flèches haut / bas = son suivant / précédent (lues par la banque elle-même), pas l'octave
@@ -2035,19 +2272,15 @@ bool VariantEditor::keyPressed (const juce::KeyPress& k)
     if (proc.kbMode == 3 && ! cmd)
     {
        #if JUCE_WINDOWS
-        // toutes les touches du clavier jouent des chops, rangée par rangée de gauche à droite (lettres, accents, ponctuation) :
-        // rangée du haut (A Z E R… ^ $) 1-12, du milieu (Q S D… ù *) 13-24, du bas (< W X… !) 25-35, puis les chiffres 36-47.
-        // Repéré par la position physique de la touche : marche en AZERTY comme en QWERTY, même pour ^ (touche morte).
+        // toutes les touches du clavier jouent des chops, rangée par rangée de gauche à droite : rangée du haut 1-12, du milieu 13-24,
+        // puis le bas et les chiffres. Les touches suivent la langue de Variant (AZERTY en français, QWERTY en anglais…) :
+        // la touche qui porte l'étiquette du pad, sinon la même position physique (padkeys, SlicerUI.h).
         {
-            static const unsigned scans[] = { 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B,
-                                              0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2B,
-                                              0x56, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35,
-                                              0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D };
             const int pressedVk = keyVk (k);
             int s = -1, hitVk = 0;
-            for (int i = 0; i < (int) (sizeof (scans) / sizeof (scans[0])) && s < 0; ++i)
+            for (int i = 0; i < padkeys::count && s < 0; ++i)
             {
-                const int vk = (int) MapVirtualKeyW (scans[i], MAPVK_VSC_TO_VK_EX);
+                const int vk = padkeys::vk (i);
                 if (vk == 0) continue;
                 const bool held = kbHeld.count (0x10000 + vk) > 0;
                 if (pressedVk != 0 ? vk == pressedVk : (vkDown (vk) && ! held)) { s = i; hitVk = vk; }
@@ -2065,18 +2298,12 @@ bool VariantEditor::keyPressed (const juce::KeyPress& k)
             }
         }
        #endif
-        const juce::juce_wchar ch = juce::CharacterFunctions::toUpperCase (k.getTextCharacter());
-        const bool az = proc.kbLayout == 0;
-        const char* top = az ? "AZERTYUIOP" : "QWERTYUIOP";   // tranches 1 à 10
-        const char* bot = az ? "WXCVBN" : "ZXCVBN";           // tranches 11 à 16
-        const char* mid = az ? "QSDFGHJKLM" : "ASDFGHJKL;";   // tranches 17 à 26
+        // Mac (et secours) : le caractère tapé, comparé aux étiquettes des pads (même table que l'affichage)
+        const juce::juce_wchar ch = k.getTextCharacter();
+        const juce::juce_wchar cc = (code > 0 && code < 0x10000) ? (juce::juce_wchar) code : 0;
         int s = -1;
-        for (int i = 0; i < 10 && s < 0; ++i)
-        {
-            if (code == (int) top[i] || ch == (juce::juce_wchar) top[i]) s = i;
-            else if (i < 6 && (code == (int) bot[i] || ch == (juce::juce_wchar) bot[i])) s = 10 + i;
-            else if (code == (int) mid[i] || ch == (juce::juce_wchar) mid[i]) s = 16 + i;
-        }
+        for (int i = 0; i < padkeys::count && s < 0; ++i)
+            if (padkeys::matchesChar (i, ch) || padkeys::matchesChar (i, cc)) s = i;
         if (s >= 0) s += proc.sliceBank * slicer::padsPerBank;   // 2e page de pads : le clavier joue la page affichée, dans l'ordre
         if (s >= proc.getSliceCount()) return true;   // touche sans tranche : on l'ignore sans la passer à FL
         if (s >= 0)
@@ -2184,7 +2411,7 @@ void VariantEditor::trackParamHistory()
     const auto& ps = proc.getParameters();
     std::vector<float> now ((size_t) ps.size());
     for (int i = 0; i < ps.size(); ++i) now[(size_t) i] = ps[i]->getValue();
-    if (paramSnap.size() != now.size()) { paramSnap = now; return; }
+    if (paramSnap.size() != now.size()) { paramSnap = now; if (lab != nullptr && proc.orbitUi.moments.empty()) lab->addMoment (now); return; }
     const double t = juce::Time::getMillisecondCounterHiRes();
     if (now != paramSnap)
     {
@@ -2205,12 +2432,26 @@ void VariantEditor::trackParamHistory()
             paramSnap.clear();   // ne pas recompter ce changement
         };
         proc.pushHistory ([apply, before] { apply (before); }, [apply, after] { apply (after); });
+        if (lab != nullptr) lab->addMoment (after);   // D : un point de plus sur la ligne du temps
     }
+}
+
+bool VariantEditor::ownsKeyboardFocus() const
+{
+    auto* f = juce::Component::getCurrentlyFocusedComponent();
+    return f != nullptr && (f == this || isParentOf (f));
 }
 
 void VariantEditor::timerCallback()
 {
     trackParamHistory();
+   #if JUCE_WINDOWS
+    // Sampler : dès que la fenêtre du plugin est au premier plan, le clavier joue les pads sans avoir à cliquer
+    if (samplerPageActive && proc.kbMode == 3 && ! ownsKeyboardFocus() && isShowing())
+        if (auto* peer = getPeer())
+            if (auto* h = peer->getNativeHandle())
+                if (GetAncestor (h, 2 /* GA_ROOT */) == GetForegroundWindow()) grabKeyboardFocus();
+   #endif
     bgTime += 1.0f / 30.0f;
     if (sideFx != nullptr && sideFx->isVisible()) sideFx->tick (1.0f / 30.0f);
     if (sideTicker != nullptr && sideTicker->isVisible()) sideTicker->tick (1.0f / 30.0f);
@@ -2220,7 +2461,9 @@ void VariantEditor::timerCallback()
         kickOut->buddy.setBeat (h.ppq, h.playing, juce::jmin (1.0f, proc.bassLevel.load() * 3.0f + proc.outLevel.load() * 2.0f));
         kickOut->buddy.tick (1.0f / 30.0f);
     }
-    if ((SparkleOverlay::intensity() > 0 || ui::flat()) && (++bgTick % 2) == 0 && isShowing()) root.repaint();   // V3 : le fond bouge toujours   // fond animé (15 images/s)
+    if (design::orbit() && toastText.isNotEmpty() && (juce::Time::getMillisecondCounterHiRes() - toastAt) < 3800.0) root.repaint (statusArea);   // D : le message s'efface
+    if (design::on() && ++sideTick % 15 == 0) fillSidePane();   // refonte : une couche vient d être remplie -> une nouvelle place vide apparaît
+    if ((SparkleOverlay::intensity() > 0 || (ui::flat() && ! design::on())) && (++bgTick % 2) == 0 && isShowing()) root.repaint();   // refonte : fond fixe, rien à redessiner   // V3 : le fond bouge toujours   // fond animé (15 images/s)
     {
         // les basses font vibrer légèrement les textes (plus la fenêtre entière : c'était pénible pour cliquer)
         const float b = proc.bassLevel.load();
@@ -2365,6 +2608,7 @@ void VariantEditor::paint (juce::Graphics& g)
 // Couleurs prises dans le thème (ou le drapeau pour les thèmes à décor). 0 en « effets visuels » = fond fixe.
 void VariantEditor::paintAnimatedBackground (juce::Graphics& g)
 {
+    if (design::on()) return;   // refonte : fond fixe (les décors animés ne disent rien de l'état du son)
     // V3 : le fond est toujours animé (le réglage « Effets visuels » ne gère plus que les étincelles)
     const int level = ui::flat() ? juce::jmax (1, SparkleOverlay::intensity()) : SparkleOverlay::intensity();
     if (level == 0) return;
@@ -2437,7 +2681,7 @@ void VariantEditor::paintRoot (juce::Graphics& g)
 {
     g.fillAll (Palette::bg);
     paintAnimatedBackground (g);
-    if (ui::flat()) themeart::paint (g, root.getLocalBounds().toFloat(), proc.themeIndex, bgTime, 1.0f);   // V3 : décor détaillé de chaque thème
+    if (ui::flat() && ! design::on()) themeart::paint (g, root.getLocalBounds().toFloat(), proc.themeIndex, bgTime, 1.0f);   // V3 : décor détaillé de chaque thème
     // ---- décors de thème (derrière tout le contenu)
     if (Palette::decor >= 2 && Palette::decor <= 4 && ! ui::flat())
     {
@@ -2568,7 +2812,7 @@ void VariantEditor::paintRoot (juce::Graphics& g)
                 const float u = (float) i / (float) nb;
                 const float hgt = 3.0f + (0.35f + 0.65f * lvl) * 14.0f * (0.5f + 0.5f * std::sin (bgTime * (2.0f + 3.0f * u) + i * 0.9f)) * (0.4f + 0.6f * std::sin (u * juce::MathConstants<float>::pi));
                 g.setColour ((i % 3 == 0 ? Palette::mint : (i % 3 == 1 ? Palette::lavender : Palette::blue)).withAlpha (0.20f + 0.15f * lvl));
-                g.fillRoundedRectangle (band.getX() + i * bw + 1.0f, band.getBottom() - hgt, bw - 2.0f, hgt, 1.0f);
+                dz::fillRR (g, band.getX() + i * bw + 1.0f, band.getBottom() - hgt, bw - 2.0f, hgt, 1.0f);
             }
         }
         // le mot VARIANT : rempli + contour, bien plus visible qu'avant
@@ -2609,14 +2853,14 @@ void VariantEditor::paintRoot (juce::Graphics& g)
         g.setFont (uiFont (15.0f, juce::Font::bold).withExtraKerningFactor (0.18f));
         g.drawText ("VARIANT", lr, juce::Justification::centredLeft, false);
     }
-    paintThemeScenery (g);
+    if (! design::on()) paintThemeScenery (g);
 
 
     if (Palette::decor >= 2 && Palette::decor <= 4 && ui::level < 2)
     {
         // emblème du thème à côté du titre
         const juce::Rectangle<float> f ((float) h.getX(), (float) h.getCentreY() - 11.0f, 36.0f, 22.0f);
-        juce::Path clip; clip.addRoundedRectangle (f, 4.0f);
+        juce::Path clip; dz::addRR (clip, f, 4.0f);
         g.saveState();
         g.reduceClipRegion (clip);
         if (Palette::decor == 2)          // drapeau palestinien
@@ -2631,7 +2875,7 @@ void VariantEditor::paintRoot (juce::Graphics& g)
         else if (Palette::decor == 3)     // symbole phi en dégradé rouge -> violet
         {
             g.setGradientFill (juce::ColourGradient (juce::Colour (0xffe8332f), f.getX(), f.getY(), juce::Colour (0xffb04fd6), f.getRight(), f.getBottom(), false));
-            g.fillRoundedRectangle (f, 4.0f);
+            dz::fillRR (g, f, 4.0f);
             g.setColour (juce::Colours::white);
             g.drawEllipse (f.getCentreX() - 6.0f, f.getCentreY() - 6.0f, 12.0f, 12.0f, 2.0f);
             g.drawLine (f.getCentreX(), f.getY() + 2.0f, f.getCentreX(), f.getBottom() - 2.0f, 2.0f);
@@ -2652,7 +2896,7 @@ void VariantEditor::paintRoot (juce::Graphics& g)
     if (hintArea.getHeight() > 0 && ui::level < 2)
     {
         auto hb = hintArea.toFloat();
-        g.setColour (Palette::panel.withAlpha (0.7f)); g.fillRoundedRectangle (hb, 4.0f);
+        g.setColour (Palette::panel.withAlpha (0.7f)); dz::fillRR (g, hb, 4.0f);
         g.setColour (Palette::blue.withAlpha (0.9f)); g.fillRect (hb.withWidth (3.0f).reduced (0.0f, 3.0f));
         g.setColour (hintText.isEmpty() ? Palette::dim.withAlpha (0.6f) : Palette::text.withAlpha (0.9f));
         g.setFont (uiFont (ui::v1() ? 13.5f : 12.5f));
@@ -2670,9 +2914,9 @@ void VariantEditor::paintRoot (juce::Graphics& g)
     {
         auto pill = tabs.getFirst()->getBounds().getUnion (tabs.getLast()->getBounds()).toFloat().expanded (4.0f);
         g.setColour (Palette::panel.withAlpha (0.55f));   // translucide : le logo VARIANT en fond reste visible
-        g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
+        dz::fillRR (g, pill, pill.getHeight() * 0.5f);
         g.setColour (Palette::line);
-        g.drawRoundedRectangle (pill, pill.getHeight() * 0.5f, 1.0f);
+        dz::drawRR (g, pill, pill.getHeight() * 0.5f, 1.0f);
     }
 }
 
@@ -2703,6 +2947,24 @@ void VariantEditor::resized()
     }
     root.setBounds (0, 0, juce::roundToInt ((float) getWidth() / s), juce::roundToInt ((float) getHeight() / s));
     root.setTransform (juce::AffineTransform::translation (shakeX, shakeY).scaled (s));
+}
+
+// clavier du bas : il va toujours jusqu au bout (avant : touches limitées à 26 px, et un vide à droite sur une fenêtre large).
+// Touches de 26 px au plus : une fenêtre large montre plus d octaves (de C1 à C8) au lieu de touches énormes.
+void VariantEditor::fitKeyboard (juce::Rectangle<int> keys)
+{
+    keyboard.setBounds (keys);
+    auto whites = [] (int a, int b) { int n = 0; for (int k = a; k <= b; ++k) if (! juce::MidiMessage::isMidiNoteBlack (k)) ++n; return juce::jmax (1, n); };
+    int lo = 36, hi = 96;   // C2 à C7
+    const float w = (float) juce::jmax (1, keys.getWidth());
+    while (w / (float) whites (lo, hi) > 26.0f && (lo > 24 || hi < 108))
+    {
+        if (hi < 108) hi += 12;
+        if (w / (float) whites (lo, hi) > 26.0f && lo > 24) lo -= 12;
+    }
+    keyboard.setAvailableRange (lo, hi);
+    keyboard.setKeyWidth (w / (float) whites (lo, hi));
+    keyboard.setLowestVisibleKey (lo);
 }
 
 void VariantEditor::layoutRoot()
@@ -2766,8 +3028,7 @@ void VariantEditor::layoutRoot()
         buddy.setBounds (b.getX(), b.getBottom() - 105, 84, 105);
         keys.removeFromRight (6);
     }
-    keyboard.setBounds (keys);
-    keyboard.setKeyWidth (ui::level >= 1 ? juce::jmin ((float) keys.getWidth() / 36.0f, 26.0f) : (float) keys.getWidth() / 36.0f);   // fenêtre large : plus d octaves plutôt que des touches énormes
+    fitKeyboard (keys);   // le clavier remplit toute la largeur (plus d octaves si la fenêtre est large)
     r.removeFromBottom (12);
     chat.setBounds (buddy.getRight() - 400, buddy.getY() - 312, 400, 318);
     }
@@ -2779,6 +3040,10 @@ void VariantEditor::layoutRoot()
     help.setBounds (root.getLocalBounds());
     statsPanel.setBounds (root.getLocalBounds());
     reportPanel.setBounds (root.getLocalBounds());
+    {
+        const int bw = updater::Banner::preferredWidth (root.getWidth());
+        updateBanner.setBounds ((root.getWidth() - bw) / 2, root.getHeight() - updater::Banner::preferredHeight - 18, bw, updater::Banner::preferredHeight);
+    }
     handleGate.setBounds (root.getLocalBounds());
     blockedScreen.setBounds (root.getLocalBounds());
     placeholder.setBounds (r);
@@ -2817,25 +3082,190 @@ juce::Rectangle<int> VariantEditor::layoutShellNew()
     };
     kbToggle.setButtonText (fr ("Clavier") + juce::String::fromUTF8 (kbShown ? "  \xe2\x96\xbe" : "  \xe2\x96\xb4"));
 
-    if (ui::sidebar())
+    if (design::on())
     {
-        sideArea = full.removeFromLeft (156);
-        auto sb = sideArea.reduced (10, 14);
-        logoArea = sb.removeFromTop (30).withTrimmedLeft (8);
+        // refonte : 3 versions qui ne s'organisent pas pareil
+        //  A : barre d'icônes à gauche + panneau de l'espace à gauche + zone de travail
+        //  B : onglets en haut (avec la banque), zone de travail, panneau « inspecteur » à droite
+        //  C : un seul menu à gauche : la page ouverte déroule ses réglages juste sous son nom ; banque en grand au centre
+        const bool side = currentTab != 4 && currentTab != 5;   // le Sampler et le synthé prennent toute la largeur
+        for (auto* t : tabs) { t->setVisible (false); t->getProperties().remove ("rail"); t->getProperties().remove ("nav"); }
+        sideArea = {}; railArea = {}; sidePaneArea = {}; pageTitleArea = {};
+        statusArea = full.removeFromBottom (28);
+        hintArea = statusArea.reduced (12, 0);
+        kbToggle.setBounds (hintArea.removeFromRight (120).reduced (0, 3));
+        hintArea.removeFromRight (10);
+        auto placeBank = [this] (juce::Rectangle<int> bank)
+        {
+            saveButton.setBounds (bank.removeFromLeft (34)); bank.removeFromLeft (8);
+            bankPrev.setBounds (bank.removeFromLeft (30)); bank.removeFromLeft (3);
+            bankNext.setBounds (bank.removeFromRight (30)); bank.removeFromRight (3);
+            bankButton.setBounds (bank);
+        };
+        auto keyboardAndChat = [this] (juce::Rectangle<int>& r)
+        {
+            if (kbShown)
+            {
+                auto keys = r.removeFromBottom (56);
+                fitKeyboard (keys);
+                r.removeFromBottom (10);
+            }
+            r.removeFromBottom (6);
+            chat.setBounds (juce::jlimit (0, juce::jmax (0, root.getWidth() - 400), buddy.getRight() + 6), juce::jmax (0, buddy.getBottom() - 318), 400, 318);
+        };
+
+        if (design::orbit())
+        {
+            // ---- D : barre de recherche en haut, dock des pages en bas, Labo à droite
+            juce::Rectangle<int> r;
+            layoutOrbit (full, side, r);
+            keyboardAndChat (r);
+            return r;
+        }
+
+        if (design::id == 2)
+        {
+            // ---- B : barre du haut = logo, les 6 pages en onglets, la banque et les icônes
+            railArea = full.removeFromTop (54);
+            auto tb = railArea.reduced (12, 0);
+            logoArea = tb.removeFromLeft (34).withSizeKeepingCentre (30, 30);
+            logoHot.setBounds (logoArea); logoHot.toFront (false);
+            tb.removeFromLeft (10);
+            auto ic = tb.removeFromRight (4 * 40);
+            icon (settingsButton, ic, 34, 6); icon (detachButton, ic, 34, 6); icon (obliterateBtn, ic, 34, 6); icon (metroButton, ic, 34, 6);
+            tb.removeFromRight (10);
+            const int bw = juce::jlimit (220, 360, tb.getWidth() / 3);
+            placeBank (tb.removeFromRight (bw).withSizeKeepingCentre (bw, 34));
+            tb.removeFromRight (14);
+            const int order[] = { 0, 1, 3, 4, 2, 5 };
+            const int tw = juce::jmin (150, tb.getWidth() / 6);
+            for (int k : order)
+                if (k < tabs.size())
+                {
+                    tabs[k]->getProperties().set ("nav", "top");
+                    tabs[k]->setVisible (true);
+                    tabs[k]->setBounds (tb.removeFromLeft (tw));
+                }
+            headerArea = {};
+            // panneau inspecteur à droite (le titre de l'espace en haut du panneau)
+            sidePaneArea = side ? full.removeFromRight (juce::jlimit (240, 290, full.getWidth() / 4)) : juce::Rectangle<int>();
+            if (sidePane != nullptr) { sidePane->setVisible (side); sidePane->setBounds (sidePaneArea.withTrimmedTop (62)); }
+            if (buddyOn) buddy.setBounds (full.getRight() - 62, full.getBottom() - 72, 52, 66);
+            auto r = full.withTrimmedLeft (18).withTrimmedRight (18);
+            r.removeFromTop (14);
+            pageTitleArea = r.removeFromTop (34);   // nom de la page en grand, au-dessus de la zone de travail
+            r.removeFromTop (8);
+            keyboardAndChat (r);
+            return r;
+        }
+
+        if (design::id == 3)
+        {
+            // ---- C : menu unique à gauche (les noms des pages en liste) ; la page ouverte déroule ses réglages sous son nom
+            railArea = full.removeFromLeft (juce::jlimit (270, 320, full.getWidth() / 4));
+            auto nb = railArea.reduced (0, 12);
+            logoArea = nb.removeFromTop (34).withTrimmedLeft (22).withWidth (150);
+            logoHot.setBounds (logoArea); logoHot.toFront (false);
+            nb.removeFromTop (14);
+            if (buddyOn) { auto b = nb.removeFromBottom (74); buddy.setBounds (b.getX() + 22, b.getBottom() - 66, 52, 66); }
+            const int order[] = { 2, 0, 5, 3, 1, 4 };   // composer d'abord : notes, puis le son, le synthé, l'arpège, les effets, le sampler
+            const int rowH = 44;
+            int after = 0;
+            bool seen = false;
+            for (int k : order) { if (seen) ++after; if (k == currentTab) seen = true; }
+            for (int k : order)
+            {
+                if (k >= tabs.size()) continue;
+                tabs[k]->getProperties().set ("nav", "row");
+                tabs[k]->setVisible (true);
+                tabs[k]->setBounds (nb.removeFromTop (rowH));
+                if (k == currentTab)
+                {
+                    // les réglages de la page ouverte, entre son nom et la page suivante
+                    const int h = juce::jmax (0, nb.getHeight() - after * rowH - 8);
+                    sidePaneArea = side ? nb.removeFromTop (h).withTrimmedTop (6) : juce::Rectangle<int>();
+                    nb.removeFromTop (side ? 2 : 0);
+                }
+            }
+            if (sidePane != nullptr) { sidePane->setVisible (side); sidePane->setBounds (sidePaneArea.reduced (6, 0)); }
+            auto r = full.withTrimmedLeft (22).withTrimmedRight (20);
+            r.removeFromTop (14);
+            headerArea = r.removeFromTop (48);
+            auto header = headerArea;
+            icon (settingsButton, header, 36, 6); icon (detachButton, header, 36, 6); icon (obliterateBtn, header, 36, 14); icon (metroButton, header, 36, 6);
+            {
+                // la banque de sons au centre, en grand : c'est le point de départ
+                const int bw = juce::jmin (header.getWidth() - 40, 560);
+                placeBank (header.withSizeKeepingCentre (bw, 40));
+            }
+            r.removeFromTop (16);
+            keyboardAndChat (r);
+            return r;
+        }
+
+        // ---- A : barre d'icônes à gauche, panneau de l'espace, zone de travail
+        railArea = full.removeFromLeft (78);
+        auto rb = railArea.reduced (6, 12);
+        logoArea = rb.removeFromTop (34).withSizeKeepingCentre (30, 30);
         logoHot.setBounds (logoArea); logoHot.toFront (false);
-        sb.removeFromTop (20);
-        for (auto* t : tabs) { t->setBounds (sb.removeFromTop (42)); sb.removeFromTop (4); }
-        kbToggle.setBounds (sb.removeFromBottom (32));
-        sb.removeFromBottom (10);
+        rb.removeFromTop (12);
+        // ordre demandé : Son, Effets, Arpège, Sampler, Notes, Synthé
+        const int tabH = juce::jlimit (50, 62, (rb.getHeight() - (buddyOn ? 80 : 0) - 5 * 4) / 6);
+        for (int k : { 0, 1, 3, 4, 2, 5 })
+            if (k < tabs.size())
+            {
+                tabs[k]->getProperties().set ("rail", true);
+                tabs[k]->setVisible (true);
+                tabs[k]->setBounds (rb.removeFromTop (tabH));
+                rb.removeFromTop (4);
+            }
+        if (buddyOn) { auto b = rb.removeFromBottom (80); buddy.setBounds (b.getCentreX() - 26, b.getBottom() - 66, 52, 66); }
+
+        sidePaneArea = side ? full.removeFromLeft (juce::jlimit (236, 280, full.getWidth() / 4)) : juce::Rectangle<int>();
+        if (sidePane != nullptr) { sidePane->setVisible (side); sidePane->setBounds (sidePaneArea.withTrimmedTop (62)); }
+
+        auto r = full.withTrimmedLeft (20).withTrimmedRight (18);
+        r.removeFromTop (10);
+        headerArea = r.removeFromTop (42);
+        auto header = headerArea;
+        icon (settingsButton, header, 34, 6);
+        icon (detachButton, header, 34, 6);
+        icon (obliterateBtn, header, 34, 14);
+        icon (metroButton, header, 34, 6);
+        pageTitleArea = side ? juce::Rectangle<int>() : header.removeFromLeft (180);
+        {
+            // la banque de sons, à gauche de la barre du haut : c'est ce qu'on touche le plus
+            const int bw = juce::jmin (header.getWidth() - 20, 430);
+            placeBank (header.removeFromLeft (bw).withSizeKeepingCentre (bw, 34));
+        }
+        r.removeFromTop (14);
+        keyboardAndChat (r);
+        return r;
+    }
+
+
+    // Papier : barre latérale avec les noms des pages · Studio : barre d'icônes (façon VS Code), le nom de la page en titre
+    if (ui::sidebar() || design::paper() || design::studio())
+    {
+        const bool rail = design::studio();
+        sideArea = full.removeFromLeft (rail ? 64 : (design::paper() ? 184 : 156));
+        auto sb = sideArea.reduced (rail ? 6 : 10, 14);
+        logoArea = rail ? sb.removeFromTop (34).withSizeKeepingCentre (30, 30) : sb.removeFromTop (30).withTrimmedLeft (8);
+        logoHot.setBounds (logoArea); logoHot.toFront (false);
+        sb.removeFromTop (rail ? 14 : 20);
+        for (auto* t : tabs) { t->setBounds (sb.removeFromTop (rail ? 52 : 42)); sb.removeFromTop (4); if (rail) t->setTooltip (t->getButtonText()); }
+        if (! rail) { kbToggle.setBounds (sb.removeFromBottom (32)); sb.removeFromBottom (10); }
         if (buddyOn)
         {
             auto b = sb.removeFromBottom (110);
-            buddy.setBounds (b.getCentreX() - 42, b.getBottom() - 105, 84, 105);
+            if (rail) buddy.setBounds (b.getCentreX() - 26, b.getBottom() - 66, 52, 66);
+            else buddy.setBounds (b.getCentreX() - 42, b.getBottom() - 105, 84, 105);
         }
 
         auto r = full.withTrimmedLeft (16).withTrimmedRight (14);
         statusArea = r.removeFromBottom (28);
         hintArea = statusArea.withTrimmedLeft (4);
+        if (rail) { kbToggle.setBounds (hintArea.removeFromRight (120).reduced (0, 2)); hintArea.removeFromRight (10); }
         r.removeFromTop (12);
         headerArea = r.removeFromTop (40);
         auto header = headerArea;
@@ -2854,8 +3284,7 @@ juce::Rectangle<int> VariantEditor::layoutShellNew()
         if (kbShown)
         {
             auto keys = r.removeFromBottom (56);
-            keyboard.setBounds (keys);
-            keyboard.setKeyWidth (juce::jmin ((float) keys.getWidth() / 36.0f, 26.0f));
+            fitKeyboard (keys);
             r.removeFromBottom (10);
         }
         r.removeFromBottom (4);
@@ -2919,8 +3348,7 @@ juce::Rectangle<int> VariantEditor::layoutShellNew()
     if (kbShown)
     {
         auto keys = r.removeFromBottom (52);
-        keyboard.setBounds (keys);
-        keyboard.setKeyWidth ((float) keys.getWidth() / 36.0f);   // toutes les touches (C2 à C7) remplissent la largeur, pas de vide au bout
+        fitKeyboard (keys);
         r.removeFromBottom (8);
     }
     chat.setBounds (juce::jmax (0, buddy.getRight() - 400), juce::jmax (0, buddy.getY() - 318), 400, 318);
@@ -2934,7 +3362,8 @@ void VariantEditor::paintShellNew (juce::Graphics& g)
     {
         juce::Path v;
         v.startNewSubPath (m.getX(), m.getY()); v.lineTo (m.getCentreX(), m.getBottom()); v.lineTo (m.getRight(), m.getY());
-        g.setGradientFill (juce::ColourGradient (Palette::blue, m.getX(), m.getY(), Palette::pink, m.getRight(), m.getBottom(), false));
+        if (design::on()) g.setColour (design::paper() ? Palette::text : Palette::blue);   // refonte : logo d'une seule couleur, sans dégradé
+        else g.setGradientFill (juce::ColourGradient (Palette::blue, m.getX(), m.getY(), Palette::pink, m.getRight(), m.getBottom(), false));
         g.strokePath (v, juce::PathStrokeType (thick, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     };
     auto status = [&]
@@ -2948,6 +3377,129 @@ void VariantEditor::paintShellNew (juce::Graphics& g)
         g.setFont (uiFont (13.0f));
         g.drawText (hintText.isEmpty() ? fr ("Passe la souris sur un réglage pour voir à quoi il sert") : hintText, hintArea, juce::Justification::centredLeft, true);
     };
+
+    if (design::orbit()) { paintOrbit (g); return; }
+    if (design::on() && design::id == 2)
+    {
+        // B : barre du haut (onglets + banque), page titrée en grand, panneau inspecteur à droite
+        g.setColour (Palette::panel);
+        g.fillRect (railArea);
+        g.setColour (Palette::text);
+        g.fillRect (railArea.getX(), railArea.getBottom() - 2, railArea.getWidth(), 2);
+        g.setFont (juce::Font (juce::FontOptions ("Franklin Gothic Medium", 30.0f, juce::Font::plain)));
+        g.drawText ("V", logoArea, juce::Justification::centred, false);
+        const auto wsName = tabs.isEmpty() ? juce::String() : tabs[currentTab]->getButtonText();
+        g.setFont (juce::Font (juce::FontOptions ("Franklin Gothic Medium", 28.0f, juce::Font::plain)));
+        g.drawText (wsName, pageTitleArea, juce::Justification::centredLeft, true);
+        if (! sidePaneArea.isEmpty())
+        {
+            g.setColour (Palette::panel);
+            g.fillRect (sidePaneArea);
+            g.setColour (Palette::text);
+            g.fillRect (sidePaneArea.getX(), sidePaneArea.getY(), 2, sidePaneArea.getHeight());
+            auto t = sidePaneArea.withHeight (62).reduced (18, 0).withTrimmedTop (16);
+            g.setFont (uiFont (13.0f, juce::Font::bold));
+            g.setColour (Palette::dim);
+            g.drawText (fr ("Réglages") + "  /  " + wsName, t, juce::Justification::centredLeft, true);
+            g.setColour (Palette::line);
+            g.fillRect (sidePaneArea.getX() + 18, sidePaneArea.getY() + 56, sidePaneArea.getWidth() - 36, 1);
+        }
+        status();
+        return;
+    }
+    if (design::on() && design::id == 3)
+    {
+        // C : menu unique à gauche ; les réglages de la page ouverte sur un fond un peu plus clair, collés à son nom
+        g.setColour (Palette::bg.darker (0.4f));
+        g.fillRect (railArea);
+        g.setColour (Palette::line);
+        g.fillRect (railArea.getRight() - 1, 0, 1, railArea.getHeight());
+        {
+            // logo : la marque V et le nom
+            auto la = logoArea;
+            mark (la.removeFromLeft (30).toFloat().reduced (3.0f, 7.0f), 3.0f);
+            la.removeFromLeft (10);
+            g.setColour (Palette::text);
+            g.setFont (uiFont (20.0f, juce::Font::bold));
+            g.drawText ("Variant", la, juce::Justification::centredLeft, false);
+        }
+        if (! sidePaneArea.isEmpty())
+        {
+            g.setColour (Palette::panel);
+            g.fillRoundedRectangle (sidePaneArea.toFloat().reduced (8.0f, 0.0f), 6.0f);
+        }
+        g.setColour (Palette::line);
+        g.fillRect (headerArea.getX(), headerArea.getBottom() + 8, headerArea.getWidth(), 1);
+        status();
+        return;
+    }
+    if (design::on())
+    {
+        // refonte : barre des espaces (plus foncée), panneau latéral (titre de l'espace en grand), filets fins
+        const bool light = Palette::bg.getPerceivedBrightness() > 0.5f;
+        g.setColour (light ? Palette::panel.darker (0.06f) : Palette::bg.darker (0.35f));
+        g.fillRect (railArea);
+        g.setColour (Palette::line);
+        g.fillRect (railArea.getRight() - 1, 0, 1, railArea.getHeight());
+        if (design::paper())
+        {
+            g.setColour (Palette::text);
+            g.setFont (juce::Font (juce::FontOptions ("Franklin Gothic Medium", 30.0f, juce::Font::plain)));
+            g.drawText ("V", logoArea, juce::Justification::centred, false);
+        }
+        else mark (logoArea.toFloat().reduced (5.0f, 7.0f), 3.0f);
+        const auto titleFont = design::paper() ? juce::Font (juce::FontOptions ("Franklin Gothic Medium", 27.0f, juce::Font::plain)) : uiFont (22.0f, juce::Font::bold);
+        const auto wsName = tabs.isEmpty() ? juce::String() : tabs[navOf (currentTab)]->getButtonText();
+        if (! sidePaneArea.isEmpty())
+        {
+            g.setColour (Palette::panel);
+            g.fillRect (sidePaneArea);
+            g.setColour (Palette::line);
+            g.fillRect (sidePaneArea.getRight() - 1, 0, 1, sidePaneArea.getHeight());
+            auto t = sidePaneArea.withHeight (62).reduced (16, 0).withTrimmedTop (14);
+            g.setColour (Palette::text);
+            g.setFont (titleFont);
+            g.drawFittedText (wsName, t, juce::Justification::centredLeft, 1, 0.7f);
+            if (design::paper()) { g.setColour (Palette::text); g.fillRect (sidePaneArea.getX() + 16, sidePaneArea.getY() + 60, sidePaneArea.getWidth() - 32, 2); }
+        }
+        else if (! pageTitleArea.isEmpty())
+        {
+            g.setColour (Palette::text);
+            g.setFont (titleFont);
+            g.drawFittedText (wsName, pageTitleArea, juce::Justification::centredLeft, 1, 0.7f);
+        }
+        g.setColour (Palette::line);
+        g.fillRect (headerArea.getX(), headerArea.getBottom() + 6, headerArea.getWidth(), design::paper() ? 2 : 1);
+        status();
+        return;
+    }
+
+
+    if (design::paper() || design::studio())
+    {
+        // Papier : barre latérale blanche, filet d'encre, « Variant » en Franklin Gothic · Studio : barre d'icônes sombre
+        g.setColour (design::paper() ? Palette::panel : Palette::panel);
+        g.fillRect (sideArea);
+        g.setColour (design::paper() ? Palette::text : Palette::line);
+        g.fillRect (sideArea.getRight() - (design::paper() ? 2 : 1), 0, design::paper() ? 2 : 1, sideArea.getHeight());
+        if (design::paper())
+        {
+            g.setColour (Palette::text);
+            g.setFont (juce::Font (juce::FontOptions ("Franklin Gothic Medium", 26.0f, juce::Font::plain)));
+            g.drawText ("Variant", logoArea.translated (2, 0), juce::Justification::centredLeft, false);
+        }
+        else mark (logoArea.toFloat().reduced (5.0f, 7.0f), 3.0f);
+        if (! tabs.isEmpty())
+        {
+            // le nom de la page ouverte, en grand : on sait toujours où on est
+            g.setColour (Palette::text);
+            g.setFont (design::paper() ? juce::Font (juce::FontOptions ("Franklin Gothic Medium", 28.0f, juce::Font::plain)) : uiFont (22.0f, juce::Font::bold));
+            g.drawFittedText (tabs[currentTab]->getButtonText(), pageTitleArea, juce::Justification::centredLeft, 1, 0.7f);
+        }
+        if (design::paper()) { g.setColour (Palette::text); g.fillRect (headerArea.getX(), headerArea.getBottom() + 5, headerArea.getWidth(), 2); }
+        status();
+        return;
+    }
 
     if (ui::sidebar())
     {
@@ -2966,7 +3518,7 @@ void VariantEditor::paintShellNew (juce::Graphics& g)
         {
             auto t = pageTitleArea.toFloat();
             g.setColour (tabAccent);
-            g.fillRoundedRectangle (t.removeFromLeft (4.0f).withSizeKeepingCentre (4.0f, 22.0f), 2.0f);
+            dz::fillRR (g, t.removeFromLeft (4.0f).withSizeKeepingCentre (4.0f, 22.0f), 2.0f);
             t.removeFromLeft (10.0f);
             g.setColour (Palette::text);
             g.setFont (uiFont (21.0f, juce::Font::bold));
@@ -3059,7 +3611,8 @@ void VariantEditor::buddySay (const juce::String& title, const juce::String& tex
     bubble.setText (title, text);
     const int h = juce::jmin (260, bubble.idealHeight (w));
     const auto b = buddy.getBounds();
-    bubble.tailLeft = ui::sidebar();   // V2 : Kick est dans la barre latérale, la bulle s ouvre à sa droite
+    // Kick dans une barre à gauche (V2, A, B, C) : la bulle s'ouvre à sa droite, sinon elle sortirait de la fenêtre
+    bubble.tailLeft = ui::sidebar() || design::paper() || design::studio() || b.getCentreX() < root.getWidth() / 2;
     if (bubble.tailLeft) bubble.setBounds (b.getRight() - 4, juce::jmax (0, b.getBottom() - h - 10), w + 10, h);
     else if (ui::flat()) bubble.setBounds (b.getRight() + 4 - w, b.getY() - h + 2, w, h);   // V3 : Kick miniature dans la barre d état
     else bubble.setBounds (b.getRight() - w, b.getY() - h + 6, w, h);
@@ -3082,7 +3635,7 @@ void VariantEditor::updateBuddy()
     auto* c = ms.getComponentUnderMouse();
     if (c == &buddy)
     {
-        title = fr ("Yo, c'est Kick.");
+        title = fr ("Salut le sang");
         text = pageHelp (currentTab);
     }
     else
@@ -3092,34 +3645,10 @@ void VariantEditor::updateBuddy()
             if (auto* tc = dynamic_cast<juce::TooltipClient*> (p))
             {
                 text = tc->getTooltip();
-                if (text.isNotEmpty())
-                {
-                    static const char* intros[] = { "En vrai", "Écoute bien", "Vite fait", "Le truc", "Trust", "Simple", "Ok donc", "Petit tips",
-                                                    "Tu hésites ?", "Je t'ai vu", "Allez, je t'aide", "Spoiler", "Laisse-moi deviner", "T'inquiète", "Bon…", "Psst" };
-                    if (text != hoverText) introIndex = juce::Random::getSystemRandom().nextInt (16);
-                    title = fr (intros[introIndex]);
-                    break;
-                }
+                if (text.isNotEmpty()) break;   // juste l aide du réglage (plus d intro « Trust », « Spoiler »… devant)
             }
         }
         if (title.length() > 40) title = {};
-    }
-
-    // inactif depuis 2 minutes : petite pique (une fois par pause)
-    {
-        const auto mp = ms.getScreenPosition();
-        if (mp.getDistanceFrom (lastMouse) > 2.0f) { lastMouse = mp; idleTicks = 0; idleTeased = false; }
-        else if (! idleTeased && ++idleTicks > 30 * 120 && isShowing())
-        {
-            idleTeased = true;
-            static const char* idle[] = { "Allô ? T'es parti faire un café ?", "Page blanche ? Clique « Surprends-moi », je dirai rien à personne.",
-                                          "Je m'ennuie… balance un sample dans le slicer, on rigole.", "Pendant que tu réfléchis, moi je fais des pompes. Préviens quand t'as fini.",
-                                          "Si t'attends l'inspiration, elle est dans l'onglet Arpège, bouton « Tout au hasard »." };
-            if (juce::Random::getSystemRandom().nextBool()) sayQuote();
-            else buddySay (fr ("Hé"), fr (idle[juce::Random::getSystemRandom().nextInt (5)]));
-            muteTicks = 120;
-            return;
-        }
     }
 
     if (muteTicks > 0) { --muteTicks; hoverText = text; hoverTicks = 100; quietTicks = 0; return; }
@@ -3129,13 +3658,7 @@ void VariantEditor::updateBuddy()
     if (text.isNotEmpty())
     {
         quietTicks = 0;
-        if (hoverTicks == 36) buddySay (title, text);   // ~1,2 s immobile sur un élément : Kick n'intervient que si on hésite
-        if (hoverTicks == 300)                          // 10 s à fixer le même bouton : Kick te taquine
-        {
-            static const char* stare[] = { "Ça fait 10 secondes que tu fixes ce bouton. Clique, il mord pas.", "Tu le regardes comme s'il te devait de l'argent.",
-                                           "Je crois qu'il est timide. Fais le premier pas.", "Si tu le fixes encore, il va se mettre à jouer tout seul." };
-            buddySay (fr ("Euh…"), fr (stare[juce::Random::getSystemRandom().nextInt (4)]));
-        }
+        if (hoverTicks == 36) buddySay (title, text);   // ~1,2 s immobile sur un élément : Kick n'intervient que si on hésite (et seulement pour aider)
     }
     else if (bubble.isVisible() && ++quietTicks > 15)
     {
@@ -3158,7 +3681,7 @@ void VariantEditor::toggleKickOut()
 void VariantEditor::setBuddyOn (bool on)
 {
     buddyOn = on;
-    library::settings().setValue ("buddy", buddyOn);
+    library::settings().setValue ("kickOn", buddyOn);
     library::settings().saveIfNeeded();
     if (! on && kickOut != nullptr) toggleKickOut();   // Kick sorti sur le bureau : on le rentre aussi
     buddy.setVisible (buddyOn);
@@ -3194,7 +3717,6 @@ std::vector<int> VariantEditor::sortedSkins()
 void VariantEditor::showSkinMenu()
 {
     juce::PopupMenu m;
-    m.addItem (100, fr ("Une réplique !"));
     m.addItem (101, kickOut != nullptr ? fr ("Rentrer Kick dans le plugin") : fr ("Sortir Kick sur le bureau (il danse sur le tempo)"));
     m.addItem (102, fr ("Désactiver Kick (tu peux le remettre dans Réglages)"));
     m.addSeparator();
@@ -3204,7 +3726,6 @@ void VariantEditor::showSkinMenu()
         [safe = juce::Component::SafePointer<VariantEditor> (this)] (int r)
         {
             if (safe == nullptr || r <= 0) return;
-            if (r == 100) { safe->sayQuote(); return; }
             if (r == 101) { safe->toggleKickOut(); return; }
             if (r == 102) { safe->setBuddyOn (false); return; }
             safe->buddy.setSkin (r - 1);
@@ -3337,11 +3858,11 @@ void VariantEditor::openMini (int kind)
         { juce::MessageManager::callAsync ([safe, kind] { if (safe != nullptr) safe->minis[(size_t) kind].reset(); }); });
 }
 
+// le salut de Kick (à l ouverture, quand on change son skin) : rien d autre, ensuite il ne parle que pour aider
 void VariantEditor::sayQuote()
 {
     if (! buddyOn) return;
-    const auto who = fr (buddySkins()[(size_t) buddy.getSkin()].name);
-    buddySay (who, buddy.randomQuote());
+    buddySay ({}, fr ("Salut le sang"));
     muteTicks = 75;
 }
 
@@ -3488,11 +4009,11 @@ void VariantEditor::paintThemeScenery (juce::Graphics& g)
         auto cactus = [&] (float x, float y, float s)
         {
             juce::Path c;
-            c.addRoundedRectangle (x - 3.0f * s, y - 30.0f * s, 6.0f * s, 30.0f * s, 3.0f * s);
-            c.addRoundedRectangle (x - 12.0f * s, y - 20.0f * s, 4.5f * s, 11.0f * s, 2.2f * s);
-            c.addRoundedRectangle (x - 12.0f * s, y - 11.0f * s, 10.0f * s, 4.0f * s, 2.0f * s);
-            c.addRoundedRectangle (x + 7.5f * s, y - 25.0f * s, 4.5f * s, 12.0f * s, 2.2f * s);
-            c.addRoundedRectangle (x + 2.0f * s, y - 15.0f * s, 10.0f * s, 4.0f * s, 2.0f * s);
+            dz::addRR (c, x - 3.0f * s, y - 30.0f * s, 6.0f * s, 30.0f * s, 3.0f * s);
+            dz::addRR (c, x - 12.0f * s, y - 20.0f * s, 4.5f * s, 11.0f * s, 2.2f * s);
+            dz::addRR (c, x - 12.0f * s, y - 11.0f * s, 10.0f * s, 4.0f * s, 2.0f * s);
+            dz::addRR (c, x + 7.5f * s, y - 25.0f * s, 4.5f * s, 12.0f * s, 2.2f * s);
+            dz::addRR (c, x + 2.0f * s, y - 15.0f * s, 10.0f * s, 4.0f * s, 2.0f * s);
             g.setColour (juce::Colour (0xff4f7a3a).withAlpha (0.8f));
             g.fillPath (c);
         };
@@ -3547,7 +4068,8 @@ public:
             });
         auto& st = library::settings();
         i18n::current().store (st.getIntValue ("language", i18n::systemDefault()));
-        if (st.containsKey ("theme")) proc.themeIndex = st.getIntValue ("theme", proc.themeIndex);
+        if (design::on()) proc.themeIndex = themes::savedIndex (st, themes::designIndex());
+    else if (st.containsKey ("theme")) proc.themeIndex = themes::savedIndex (st, proc.themeIndex);
         themes::apply (proc.themeIndex);
         setLookAndFeel (&lnf);
         buildCard();
@@ -3598,4 +4120,289 @@ void VariantEditor::showAbout (bool pin)
     aboutPanel.pinned = pin;
     const auto at = logoHot.getBounds();
     aboutPanel.showNear ({ juce::jmax (4, at.getX() - 4), at.getBottom() + 6 });
+}
+
+//==============================================================================
+// Refonte (A / B / C) : contenu du panneau latéral selon l'espace ouvert.
+// Les réglages restent ceux du plugin (mêmes boutons, mêmes paramètres) : ils sont simplement rangés ici.
+void VariantEditor::fillSidePane (bool force)
+{
+    if (! design::on() || sidePane == nullptr || soundPage == nullptr) return;
+    const int ws = navOf (currentTab);
+    auto& sc = soundPage->content;
+
+    // couches montrées : les 2 premières, celles qui ont un son et celle qui est choisie ; un petit + en ajoute une vide
+    std::vector<int> shownLayers;
+    int nextEmpty = -1;
+    for (int l = 0; l < sc.chips.size(); ++l)
+    {
+        const bool loaded = proc.getLayerFile (l) != juce::File();
+        if (l < 2 || loaded || l == proc.selectedLayer) shownLayers.push_back (l);
+        else if (nextEmpty < 0) nextEmpty = l;
+    }
+
+    juce::String key = juce::String (ws) + ":" + juce::String (currentTab);
+    if (ws == 0) { for (int l : shownLayers) key << "," << l; key << "+" << nextEmpty; }
+    if (! force && key == sideKey) { sidePane->relayout(); return; }
+    sideKey = key;
+
+    using Item = workspace::SidePane::Item;
+    auto fixed = [] (int h) { return std::function<int()> ([h] { return h; }); };
+    std::vector<Item> items;
+    auto add = [&] (juce::Component* c, int h, const juce::String& title = {}, int gap = 8) { Item it; it.comp = c; it.height = fixed (h); it.title = title; it.gapBefore = gap; items.push_back (it); };
+    auto pair = [&] (juce::Component* a, juce::Component* b, int h, const juce::String& title = {}, int gap = 8)
+    {
+        Item l; l.comp = a; l.height = fixed (h); l.title = title; l.gapBefore = gap; l.width = 1; items.push_back (l);
+        Item r; r.comp = b; r.height = fixed (h); r.width = 1; r.halfRight = true; items.push_back (r);
+    };
+
+    // les couches qui ne sont pas montrées sortent de partout
+    for (int l = 0; l < sc.chips.size(); ++l)
+        if (std::find (shownLayers.begin(), shownLayers.end(), l) == shownLayers.end())
+            if (auto* p = sc.chips[l]->getParentComponent()) p->removeChildComponent (sc.chips[l]);
+
+    if (ws == 0)
+    {
+        for (size_t i = 0; i < shownLayers.size(); ++i)
+        {
+            auto* chip = sc.chips[shownLayers[i]];
+            chip->setVisible (true);
+            add (chip, 72, i == 0 ? fr ("Couches") : juce::String(), 6);   // 72 : nom, fichier et volume chacun sur sa ligne
+        }
+        addLayerRow.setVisible (nextEmpty >= 0);
+        if (nextEmpty >= 0)
+        {
+            addLayerRow.onClick = [this, nextEmpty] { if (soundPage != nullptr) soundPage->content.selectLayer (nextEmpty); if (currentTab != 0) showTab (0); fillSidePane(); };
+            add (&addLayerRow, 28, {}, 6);
+        }
+        {
+            Item it; it.comp = pluginsPane.get(); it.title = fr ("Plugins VST"); it.gapBefore = 14;
+            auto* pp = pluginsPane.get();
+            it.height = [pp] { return pp->preferredHeight(); };
+            items.push_back (it);
+        }
+        add (sideTake.get(), TakeCard::compactHeight, fr ("Enregistrer"), 14);
+        add (synthRow.get(), 44, fr ("Synthé"), 14);   // peu utilisé : sous le Rec
+        add (&sc.autoButton, 34, fr ("Outils"), 14);
+        add (&sc.scaleKbButton, 34, {}, 6);
+    }
+    else if (ws == 2 || ws == 3)
+    {
+        notesProgBtn.setVisible (false); notesArpBtn.setVisible (false);
+        if (currentTab == 2)
+        {
+            auto& cm = chordPage->content;
+            if (! cm.genSpice.isHFill()) { cm.genSpice.makeHFill(); cm.genVariety.makeHFill(); }
+            // les 3 choix essentiels, puis l action principale tout de suite (visible sans défiler), puis les réglages fins
+            add (&cm.mood, 50, {}, 0);
+            pair (&cm.bars, &cm.rich, 50);
+            add (&cm.generate, 46, {}, 14);
+            pair (&cm.listen, &cm.surprise, 34, {}, 6);
+            pair (&cm.layChords, &cm.layBass, 34, fr ("Ce qui est joué"), 16);
+            pair (&cm.layArp, &cm.hostPlay, 34, {}, 4);
+            add (&cm.genSpice, 38, fr ("Couleur"), 16);
+            add (&cm.genVariety, 38, {}, 6);
+            add (&cm.genReg, 50, {}, 8);
+            pair (&cm.likeBtn, &cm.dislikeBtn, 30, fr ("Ton goût"), 16);
+            add (&cm.tasteBtn, 30, {}, 6);
+            add (sideTake.get(), TakeCard::compactHeight, fr ("Enregistrer"), 16);
+        }
+        else
+        {
+            auto& ap = *arpPage;
+            add (&ap.arpOn, 36, {}, 0);
+            pair (&ap.key, &ap.scale, 50, {}, 10);
+            add (&ap.style, 50, {}, 8);
+            add (&ap.presetBtn, 34, fr ("Motif"), 16);
+            pair (&ap.randPattern, &ap.randAll, 34, {}, 6);
+            add (sideArpTake.get(), TakeCard::compactHeight, fr ("Enregistrer l'arpège"), 16);
+        }
+    }
+    else if (ws == 1)
+    {
+        auto& fc = fxPage->content;
+        Item it; it.comp = fxLane.get(); it.title = fr ("Ta chaîne"); it.gapBefore = 4;
+        auto* fl = fxLane.get();
+        it.height = [fl] { return fl->preferredHeight(); };
+        items.push_back (it);
+        addFxBtn.setVisible (false);
+        add (&fc.randChain, 34, {}, 12);
+        pair (&fc.width, &fc.out, 120, fr ("Sortie"), 18);
+    }
+    sidePane->setItems (std::move (items));
+    // plugins dans Variant et prise : dans la page Son elle-même (pleine largeur)
+    for (juce::Component* c : { (juce::Component*) &sc.hostedBar, (juce::Component*) &sc.takeCard })
+        if (c->getParentComponent() != &sc) { sc.addAndMakeVisible (c); sc.resized(); }
+}
+
+//==============================================================================
+// Version D « Orbite » : barre de recherche en haut, pages dans un dock en bas, colonne Labo à droite
+void VariantEditor::layoutOrbit (juce::Rectangle<int> full, bool side, juce::Rectangle<int>& out)
+{
+    full = full.reduced (16, 0);
+    auto icon = [] (juce::Component& c, juce::Rectangle<int>& row, int size, int gap)
+    {
+        c.setBounds (row.removeFromRight (size).withSizeKeepingCentre (size, size));
+        row.removeFromRight (gap);
+    };
+    // ---- haut : logo, recherche (Ctrl K), banque de sons, icônes
+    topArea = full.removeFromTop (68);
+    auto tb = topArea.reduced (0, 13);
+    logoArea = tb.removeFromLeft (134);
+    logoHot.setBounds (logoArea); logoHot.toFront (false);
+    tb.removeFromLeft (14);
+    icon (settingsButton, tb, 40, 6); icon (detachButton, tb, 40, 6); icon (obliterateBtn, tb, 40, 6); icon (metroButton, tb, 40, 14);
+    {
+        auto bank = tb.removeFromRight (juce::jlimit (260, 380, tb.getWidth() / 2));
+        saveButton.setBounds (bank.removeFromLeft (40)); bank.removeFromLeft (6);
+        bankPrev.setBounds (bank.removeFromLeft (36)); bank.removeFromLeft (4);
+        bankNext.setBounds (bank.removeFromRight (36)); bank.removeFromRight (4);
+        bankButton.setBounds (bank);
+    }
+    tb.removeFromRight (16);
+    searchPill.setBounds (tb.withSizeKeepingCentre (juce::jmin (tb.getWidth(), 520), tb.getHeight()));
+
+    // ---- bas : le dock (une bulle par page) + Labo + Kick
+    auto dockRow = full.removeFromBottom (86).withTrimmedBottom (6);
+    const int order[] = { 0, 1, 3, 4, 2, 5 };   // Son, Effets, Arpège, Sampler, Notes, Synthé
+    const int bw = 88, n = juce::jmin (6, tabs.size());
+    dockArea = dockRow.withSizeKeepingCentre (n * bw + 20, dockRow.getHeight());
+    {
+        auto d = dockArea.reduced (10, 6);
+        for (int k : order)
+            if (k < tabs.size())
+            {
+                tabs[k]->getProperties().set ("nav", "dock");
+                tabs[k]->setVisible (true);
+                tabs[k]->setBounds (d.removeFromLeft (bw));
+            }
+    }
+    const bool labWanted = fold::isOpen ("lab.col", root.getWidth() >= 1150);
+    labBtn.setButtonText (fr ("Labo"));
+    labBtn.setToggleState (labWanted, juce::dontSendNotification);
+    labBtn.setBounds (juce::Rectangle<int> (dockArea.getRight() + 14, dockArea.getCentreY() - 21, 96, 42));
+    if (buddyOn) buddy.setBounds (dockRow.getRight() - 56, dockRow.getBottom() - 70, 52, 66);
+
+    // ---- milieu : panneau de la page (à gauche), page, Labo (à droite)
+    full.removeFromTop (2);
+    full.removeFromBottom (8);
+    labArea = {};
+    if (lab != nullptr)
+    {
+        lab->setVisible (labWanted);
+        if (labWanted)
+        {
+            labArea = full.removeFromRight (juce::jlimit (262, 300, full.getWidth() / 4));
+            lab->setBounds (labArea);
+            full.removeFromRight (14);
+        }
+    }
+    sidePaneArea = side ? full.removeFromLeft (juce::jlimit (236, 272, full.getWidth() / 4)) : juce::Rectangle<int>();
+    if (sidePane != nullptr) { sidePane->setVisible (side); sidePane->setBounds (sidePaneArea.withTrimmedTop (56).reduced (6, 0).withTrimmedBottom (14)); }
+    if (side) full.removeFromLeft (14);
+    if (macros != nullptr)
+    {
+        macros->setBounds (full.removeFromTop (orbit::Macros::heightFor (orbit::Macros::isOpen())));
+        full.removeFromTop (12);
+    }
+    headerArea = {};
+    pageTitleArea = {};
+    out = full;
+}
+
+void VariantEditor::paintOrbit (juce::Graphics& g)
+{
+    const auto rb = root.getLocalBounds().toFloat();
+    const float w = rb.getWidth(), h = rb.getHeight();
+    juce::ignoreUnused (rb, w, h);   // fond uni (paintRoot) : rien de décoratif derrière les réglages
+
+    // logo : une planète et son anneau + « variant » en serif italique
+    {
+        auto la = logoArea.toFloat();
+        auto pl = la.removeFromLeft (30.0f).withSizeKeepingCentre (22.0f, 22.0f);
+        g.setColour (Palette::blue);
+        g.fillEllipse (pl);
+        g.setColour (Palette::bg);
+        g.fillEllipse (pl.reduced (7.0f).translated (3.0f, -3.0f));   // un rond plein entamé : la marque
+        la.removeFromLeft (8.0f);
+        g.setColour (Palette::text);
+        g.setFont (uiFont (21.0f, juce::Font::bold));
+        g.drawText ("variant", la, juce::Justification::centredLeft, false);
+    }
+
+    // panneau de la page : carte de verre, le nom de la page en titre
+    if (! sidePaneArea.isEmpty())
+    {
+        drawCard (g, sidePaneArea, {}, Palette::blue);
+        const auto wsName = tabs.isEmpty() ? juce::String() : tabs[navOf (currentTab)]->getButtonText();
+        orbit::titleText (g, wsName, sidePaneArea.withHeight (56).reduced (20, 0).withTrimmedTop (8), 24.0f);
+    }
+
+    // dock : pilule de verre qui flotte (ombre douce)
+    if (! dockArea.isEmpty())
+    {
+        const auto d = dockArea.toFloat();
+        juce::Path p; p.addRoundedRectangle (d, 20.0f);
+        g.setColour (Palette::panel);
+        g.fillPath (p);
+        g.setColour (Palette::line);
+        g.strokePath (p, juce::PathStrokeType (1.0f));
+    }
+
+    // message de confirmation (3 s puis il s'efface), à droite de la barre d'état
+    {
+        const double age = (juce::Time::getMillisecondCounterHiRes() - toastAt) / 1000.0;
+        if (toastText.isNotEmpty() && age < 3.6)
+        {
+            const float a = age < 3.0 ? 1.0f : (float) (1.0 - (age - 3.0) / 0.6);
+            auto tr = hintArea.withTrimmedLeft (hintArea.getWidth() / 2);
+            g.setColour (Palette::blue.withAlpha (a));
+            g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ (float) tr.getRight() - (float) juce::jmin (tr.getWidth(), juce::GlyphArrangement::getStringWidthInt (uiFont (13.0f, juce::Font::bold), toastText)) - 12.0f, (float) tr.getCentreY() }));
+            g.setColour (Palette::text.withAlpha (a));
+            g.setFont (uiFont (13.0f, juce::Font::bold));
+            g.drawFittedText (toastText, tr, juce::Justification::centredRight, 1, 0.8f);
+        }
+    }
+    // l'aide du réglage survolé, en bas, sans barre
+    g.setColour (hintText.isEmpty() ? Palette::dim.withAlpha (0.6f) : Palette::text.withAlpha (0.9f));
+    g.setFont (uiFont (13.0f));
+    g.drawText (hintText.isEmpty() ? fr ("Passe la souris sur un réglage pour voir à quoi il sert  \xc2\xb7  Ctrl + K pour tout chercher") : hintText,
+                hintArea, juce::Justification::centredLeft, true);
+}
+
+void VariantEditor::openCommandBar()
+{
+    if (cmdBar == nullptr || soundPage == nullptr) return;
+    std::vector<orbit::Command> c;
+    auto add = [&c] (const juce::String& l, const juce::String& grp, std::function<void()> f, const juce::String& keys = {}) { c.push_back ({ l, grp, std::move (f), keys }); };
+    const juce::String page = fr ("Page"), act = fr ("Action"), lab2 = fr ("Labo");
+    for (int k : { 0, 1, 3, 4, 2, 5 })
+        if (k < tabs.size()) add (fr ("Aller à") + " " + tabs[k]->getButtonText(), page, [this, k] { showTab (k); });
+    add (fr ("Ouvrir la banque de sons"), act, [this] { bankButton.triggerClick(); });
+    add (fr ("Son suivant"), act, [this] { stepSound (1); });
+    add (fr ("Son précédent"), act, [this] { stepSound (-1); });
+    add (fr ("Sauver le preset"), act, [this] { saveButton.triggerClick(); });
+    add (fr ("Ajouter un effet (liste des effets)"), act, [this] { fxPage->content.setPaletteOpen (true); showTab (1); });
+    add (fr ("Métronome : allumer / éteindre"), act, [this] { proc.setParam ("metroOn", proc.getParam ("metroOn") > 0.5f ? 0.0f : 1.0f); metroButton.repaint(); });
+    add (fr ("Clavier : afficher / cacher"), act, [this] { setKeyboardShown (! kbShown); });
+    add (fr ("Annuler la dernière action"), act, [this] { if (proc.undoAny()) { repaint(); chordPage->content.selectionChanged(); toast (fr ("Annulé")); } }, "Ctrl Z");
+    add (fr ("Rétablir la dernière action"), act, [this] { if (proc.redoAny()) { repaint(); chordPage->content.selectionChanged(); toast (fr ("Rétabli")); } }, "Ctrl Y");
+    add (fr ("Réglages de Variant"), act, [this] { showSettingsMenu(); });
+    add (fr ("Raccourcis clavier"), act, [this] { help.setBounds (root.getLocalBounds()); help.setVisible (true); help.toFront (false); }, "F1");
+    add (fr ("Macros : afficher / cacher"), act, [this] { fold::setOpen ("macros", ! orbit::Macros::isOpen()); layoutRoot(); root.repaint(); });
+    if (lab != nullptr)
+    {
+        add (fr ("Morph : lancer les dés"), lab2, [this] { if (! fold::isOpen ("lab.col", true)) { fold::setOpen ("lab.col", true); layoutRoot(); } lab->roll(); });
+        add (fr ("Orbite : allumer / éteindre"), lab2, [this] { lab->toggleOrbit(); });
+        add (fr ("Remonter le temps d'un pas"), lab2, [this] { lab->stepBack(); });
+        add (fr ("Labo : afficher / cacher"), lab2, [this] { labBtn.triggerClick(); });
+    }
+    const auto fxNames = fxs::typeNames();
+    for (int t = 1; t < fxNames.size(); ++t)
+        add (fxNames[t], fr ("Effet à ajouter"), [this, t, n = fxNames[t]] { fxPage->content.addEffectType (t); showTab (1); toast (n + " " + fr ("ajouté au bout de ta chaîne")); });
+    const auto tn = themes::names();
+    for (int i = 0; i < tn.size(); ++i)
+        add (tn[i], fr ("Thème"), [this, i] { applyTheme (i); });
+    cmdBar->setBounds (root.getLocalBounds());
+    cmdBar->open (std::move (c));
 }

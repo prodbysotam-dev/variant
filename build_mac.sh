@@ -1,17 +1,17 @@
 #!/bin/bash
 # Compile Variant pour Mac : AU (Logic Pro, GarageBand), VST3 (Ableton, FL Mac, Cubase, Bitwig…), version autonome
-# et les 21 effets séparés (AU + VST3). Binaire universel : Mac Apple (M1, M2…) et Mac Intel.
+# les 21 effets séparés et Variant Partout (AU + VST3). Binaire universel : Mac Apple (M1, M2…) et Mac Intel.
 # Version publique (sans les outils du créateur). Prérequis : Xcode et CMake (brew install cmake).
 # Utilisation :  ./build_mac.sh            -> compile + tests + paquet dans dist/
 #                ./build_mac.sh install    -> pareil, puis installe les plugins sur ce Mac
 set -euo pipefail
 cd "$(dirname "$0")"
 B=build-mac
-cmake -S . -B "$B" -G Xcode -DVARIANT_PUBLIC=ON -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
+cmake -S . -B "$B" -G Xcode -DVARIANT_PUBLIC=ON -DVARIANT_DESIGN=1 -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
 
 FX=$(grep -o 'variant_single_fx(V[A-Za-z]*' CMakeLists.txt | sed 's/variant_single_fx(//')
 TARGETS="VariantTests VariantHostCheck Variant_AU Variant_VST3 Variant_Standalone"
-for t in $FX; do TARGETS="$TARGETS ${t}_AU ${t}_VST3"; done
+for t in $FX VariantPartout; do TARGETS="$TARGETS ${t}_AU ${t}_VST3"; done
 
 # journal complet dans build-mac/build.log ; en cas d'erreur, les erreurs sont affichées en clair à la fin
 mkdir -p "$B"
@@ -29,7 +29,7 @@ rm -rf dist && mkdir -p "dist/Variant Plugins Mac"
 D="dist/Variant Plugins Mac"
 A="$B/Variant_artefacts/Release"
 cp -R "$A/AU/Variant.component" "$A/VST3/Variant.vst3" "$A/Standalone/Variant.app" "$D/"
-for t in $FX; do
+for t in $FX VariantPartout; do
     cp -R "$B/${t}_artefacts/Release/AU/"*.component "$D/"
     cp -R "$B/${t}_artefacts/Release/VST3/"*.vst3 "$D/"
 done

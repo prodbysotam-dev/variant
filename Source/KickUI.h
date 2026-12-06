@@ -161,7 +161,7 @@ public:
         auto b = getLocalBounds().toFloat().reduced (1.5f);
         b.removeFromBottom (10.0f);
         juce::Path p;
-        p.addRoundedRectangle (b, 16.0f);
+        dz::addRR (p, b, 16.0f);
         juce::Path tail;
         tail.addTriangle (b.getRight() - 46.0f, b.getBottom() - 1.0f, b.getRight() - 22.0f, b.getBottom() - 1.0f, b.getRight() - 18.0f, b.getBottom() + 10.0f);
         p.addPath (tail);
@@ -253,7 +253,7 @@ public:
         dim.addRectangle (getLocalBounds().toFloat());
         if (! spot.isEmpty())
         {
-            dim.addRoundedRectangle (spot.toFloat().expanded (6.0f), 12.0f);
+            dz::addRR (dim, spot.toFloat().expanded (6.0f), 12.0f);
             dim.setUsingNonZeroWinding (false);
         }
         g.setColour (juce::Colours::black.withAlpha (0.62f));
@@ -262,15 +262,15 @@ public:
         {
             const float pulse = 0.5f + 0.5f * std::sin (t * 5.0f);
             g.setColour (Palette::pink.withAlpha (0.5f + 0.5f * pulse));
-            g.drawRoundedRectangle (spot.toFloat().expanded (6.0f + pulse * 2.0f), 12.0f, 2.5f);
+            dz::drawRR (g, spot.toFloat().expanded (6.0f + pulse * 2.0f), 12.0f, 2.5f);
         }
 
         // carte d'explication
         auto c = card.toFloat();
         g.setColour (Palette::panel);
-        g.fillRoundedRectangle (c, 16.0f);
+        dz::fillRR (g, c, 16.0f);
         g.setColour (Palette::pink);
-        g.drawRoundedRectangle (c, 16.0f, 2.0f);
+        dz::drawRR (g, c, 16.0f, 2.0f);
         auto inner = card.reduced (18, 14);
         g.setColour (Palette::dim);
         g.setFont (uiFont (12.0f));

@@ -16,7 +16,7 @@ namespace slicer
     inline std::atomic<int>& baseRef() { static std::atomic<int> b { 0 }; return b; }
     inline int base() { return baseRef().load(); }
     constexpr int maxSlices = 64;
-    constexpr int padsPerBank = 16;
+    constexpr int padsPerBank = 24;   // 2 rangées de 12 : exactement les 2 rangées de lettres du clavier (A…$ et Q…*)
 
     inline int sliceForNote (int note, int count)
     {

@@ -249,7 +249,7 @@ namespace synthui
         {
             auto r = getLocalBounds().toFloat();
             g.setColour (Palette::bg.withAlpha (0.55f));
-            g.fillRoundedRectangle (r, 8.0f);
+            dz::fillRR (g, r, 8.0f);
             auto t = eng.getTable (osc);
             if (t == nullptr) return;
             const float pos = eng.patch.get (osc == 0 ? wt::A_Pos : wt::B_Pos);
@@ -294,7 +294,7 @@ namespace synthui
             g.setColour (Palette::text.withAlpha (0.75f));
             g.setFont (uiFont (11.0f));
             g.drawText (juce::String (cur + 1) + " / " + juce::String (t->frames), r.reduced (8.0f, 4.0f), juce::Justification::bottomRight);
-            if (over) { g.setColour (Palette::peach.withAlpha (0.2f)); g.fillRoundedRectangle (r, 8.0f); }
+            if (over) { g.setColour (Palette::peach.withAlpha (0.2f)); dz::fillRR (g, r, 8.0f); }
         }
         void mouseDown (const juce::MouseEvent&) override { startPos = eng.patch.get (posParam()); }
         void mouseDrag (const juce::MouseEvent& e) override
@@ -546,7 +546,7 @@ namespace synthui
         {
             drawCard (g, getLocalBounds(), {}, Palette::pink);
             auto c = curve.toFloat();
-            g.setColour (Palette::bg.withAlpha (0.55f)); g.fillRoundedRectangle (c, 8.0f);
+            g.setColour (Palette::bg.withAlpha (0.55f)); dz::fillRR (g, c, 8.0f);
             // réponse du filtre (approchée)
             const float fc = wt::cutoffHz (eng.patch.get (wt::F_Cutoff)), q = 0.5f + eng.patch.get (wt::F_Res) * 8.0f;
             const int t = (int) eng.patch.get (wt::F_Type);
@@ -602,6 +602,7 @@ namespace synthui
         }
         void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
         {
+            if (wheel::passToPage (*this, e, w)) return;
             if (! curve.toFloat().contains (e.position)) return;
             eng.patch.set (wt::F_Drive, juce::jlimit (0.0f, 1.0f, eng.patch.get (wt::F_Drive) + w.deltaY * 0.15f));
             refresh();
@@ -671,7 +672,7 @@ namespace synthui
         {
             drawCard (g, getLocalBounds(), simple() ? fr ("ENVELOPPE") : juce::String(), Palette::mint);
             auto c = graph.toFloat();
-            g.setColour (Palette::bg.withAlpha (0.55f)); g.fillRoundedRectangle (c, 8.0f);
+            g.setColour (Palette::bg.withAlpha (0.55f)); dz::fillRR (g, c, 8.0f);
             const int base = wt::E1_A + cur * 4;
             const float a = eng.patch.get (base), d = eng.patch.get (base + 1), s = eng.patch.get (base + 2), rr = eng.patch.get (base + 3);
             const float total = dragPt >= 0 ? juce::jmax (frozenTotal, a + d + 0.4f + rr) : a + d + 0.4f + rr;
@@ -696,6 +697,7 @@ namespace synthui
                 g.setColour (Palette::mint); g.drawEllipse (juce::Rectangle<float> (10.0f, 10.0f).withCentre (pt), 2.0f);
             }
             g.setColour (Palette::dim); g.setFont (uiFont (11.0f));
+            if (! design::on())
             g.drawText (cur == 0 ? fr ("volume de chaque note") : fr ("à brancher dans la matrice (ou clic droit sur un bouton)"), c.reduced (8.0f, 4.0f), juce::Justification::topRight);
             if (hot_ >= 0 || dragPt >= 0)
             {
@@ -810,7 +812,7 @@ namespace synthui
         {
             drawCard (g, getLocalBounds(), {}, Palette::lavender);
             auto c = graph.toFloat();
-            g.setColour (Palette::bg.withAlpha (0.55f)); g.fillRoundedRectangle (c, 8.0f);
+            g.setColour (Palette::bg.withAlpha (0.55f)); dz::fillRR (g, c, 8.0f);
             const int shape = (int) eng.patch.get (wt::L1_Shape + cur * 4);
             juce::Path p; float hold = 0.6f, prev = -0.3f; juce::Random rr (3);
             for (int i = 0; i <= 160; ++i)
@@ -1083,9 +1085,10 @@ namespace synthui
 
         void paint (juce::Graphics& g) override
         {
+            folds.paintClosed (g);   // refonte : rangées fermées + titres des rangées
             auto bar = barArea.toFloat();
-            g.setColour (Palette::panel.withAlpha (0.8f)); g.fillRoundedRectangle (bar, 10.0f);
-            g.setColour (Palette::line); g.drawRoundedRectangle (bar, 10.0f, 1.0f);
+            g.setColour (Palette::panel.withAlpha (0.8f)); dz::fillRR (g, bar, 10.0f);
+            g.setColour (Palette::line); dz::drawRR (g, bar, 10.0f, 1.0f);
             g.setColour (Palette::dim); g.setFont (uiFont (11.5f));
             g.drawText (fr ("Volume"), mixLabel, juce::Justification::centredRight);
         }
@@ -1119,6 +1122,17 @@ namespace synthui
                 for (juce::Component* c : { (juce::Component*) &oscB, (juce::Component*) &subNoise, (juce::Component*) &lfos, (juce::Component*) &matrix, (juce::Component*) &hint })
                     c->setVisible (false);
                 r.removeFromTop (10);
+                if (design::on())
+                {
+                    // refonte : chaque rangée s'ouvre / se ferme par son titre
+                    folds.begin (*this, [this] { resized(); repaint(); if (onLayoutChanged) onLayoutChanged(); });
+                    r.removeFromTop (folds.strip ("syn.osc", fr ("Oscillateur et filtre"), true, r, 340, [this] (juce::Rectangle<int> row1)
+                        { oscA.setBounds (row1.removeFromLeft ((row1.getWidth() - 10) * 58 / 100)); row1.removeFromLeft (10); filter.setBounds (row1); }) + 10);
+                    folds.strip ("syn.env", fr ("Enveloppe et jeu"), true, r, 250, [this] (juce::Rectangle<int> row2)
+                        { envs.setBounds (row2.removeFromLeft ((row2.getWidth() - 10) / 2)); row2.removeFromLeft (10); global.setBounds (row2); });
+                    folds.end();
+                    return;
+                }
                 auto row1 = r.removeFromTop (340);
                 oscA.setBounds (row1.removeFromLeft ((row1.getWidth() - 10) * 58 / 100)); row1.removeFromLeft (10);
                 filter.setBounds (row1);
@@ -1154,6 +1168,33 @@ namespace synthui
                 }
             }
             r.removeFromTop (8);
+            if (design::on())
+            {
+                // refonte (mode avancé) : oscillateurs / forme du son ouverts, modulation et jeu fermés de base
+                folds.begin (*this, [this] { resized(); repaint(); if (onLayoutChanged) onLayoutChanged(); });
+                r.removeFromTop (folds.strip ("syn.oscs", fr ("Oscillateurs"), true, r, 300, [this] (juce::Rectangle<int> row1)
+                {
+                    const int third = (row1.getWidth() - 16) * 38 / 100;
+                    oscA.setBounds (row1.removeFromLeft (third)); row1.removeFromLeft (8);
+                    oscB.setBounds (row1.removeFromLeft (third)); row1.removeFromLeft (8);
+                    subNoise.setBounds (row1);
+                }) + 10);
+                r.removeFromTop (folds.strip ("syn.shape", fr ("Filtre, enveloppes et LFO"), true, r, 220, [this] (juce::Rectangle<int> row2)
+                {
+                    const int w3 = (row2.getWidth() - 16) / 3;
+                    filter.setBounds (row2.removeFromLeft (w3)); row2.removeFromLeft (8);
+                    envs.setBounds (row2.removeFromLeft (w3)); row2.removeFromLeft (8);
+                    lfos.setBounds (row2);
+                }) + 10);
+                folds.strip ("syn.mod", fr ("Modulation et jeu"), false, r, 330, [this] (juce::Rectangle<int> row3)
+                {
+                    matrix.setBounds (row3.removeFromLeft (row3.getWidth() * 58 / 100)); row3.removeFromLeft (8);
+                    global.setBounds (row3);
+                });
+                folds.end();
+                hint.setVisible (false);
+                return;
+            }
             auto row1 = r.removeFromTop (300);
             const int third = (row1.getWidth() - 16) * 38 / 100;
             oscA.setBounds (row1.removeFromLeft (third)); row1.removeFromLeft (8);
@@ -1184,7 +1225,17 @@ namespace synthui
         juce::TextButton modeSimple { fr ("Simple") }, modeAdv { fr ("Avancé") };
     public:
         std::function<void()> onLayoutChanged;
-        int neededHeight() const { return simple() ? 48 + 10 + 340 + 10 + 250 + 16 : contentHeight; }
+        int neededHeight() const
+        {
+            if (design::on())
+            {
+                auto h = [] (const char* k, bool def, int full) { return fold::Set::open (k, def) ? 32 + full : fold::headerH; };
+                return simple() ? 48 + 10 + h ("syn.osc", true, 340) + 10 + h ("syn.env", true, 250) + 16
+                                : 44 + 8 + h ("syn.oscs", true, 300) + 10 + h ("syn.shape", true, 220) + 10 + h ("syn.mod", false, 330) + 16;
+            }
+            return simple() ? 48 + 10 + 340 + 10 + 250 + 16 : contentHeight;
+        }
+        fold::Set folds;   // refonte : rangées qui s'ouvrent / se ferment
     private:
         juce::TextButton prevP { "<" }, nextP { ">" }, saveP { fr ("Enregistrer") }, initP { "Init" }, randP { fr ("Hasard") }, folderP { juce::String::fromUTF8 ("…") };
         OscPanel oscA, oscB;
@@ -1362,22 +1413,22 @@ namespace synthui
             const bool in = slot >= 0;
             const bool on = in && proc.getParam (VariantProcessor::slotId (slot, "On")) > 0.5f;
             auto rf = getLocalBounds().toFloat().reduced (3.0f, 2.0f);
-            g.setColour (Palette::panel.withAlpha (0.92f)); g.fillRoundedRectangle (rf, 10.0f);
+            g.setColour (Palette::panel.withAlpha (0.92f)); dz::fillRR (g, rf, 10.0f);
             g.setColour (on ? c.withAlpha (0.7f) : (over ? Palette::text.withAlpha (0.25f) : Palette::line));
-            g.drawRoundedRectangle (rf, 10.0f, on ? 1.4f : 1.0f);
+            dz::drawRR (g, rf, 10.0f, on ? 1.4f : 1.0f);
             auto h = header;
             g.setColour (c); g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ (float) h.getX() + 5.0f, (float) h.getCentreY() }));
             // bouton à droite : + (ajouter) ou interrupteur (allumé / contourné)
             auto btn = h.removeFromRight (34).toFloat().reduced (2.0f, 3.0f);
             if (! in)
             {
-                g.setColour (c.withAlpha (over ? 0.35f : 0.18f)); g.fillRoundedRectangle (btn, btn.getHeight() * 0.5f);
+                g.setColour (c.withAlpha (over ? 0.35f : 0.18f)); dz::fillRR (g, btn, btn.getHeight() * 0.5f);
                 g.setColour (Palette::text); g.setFont (uiFont (14.0f, juce::Font::bold)); g.drawText ("+", btn, juce::Justification::centred);
             }
             else
             {
-                g.setColour (on ? c : Palette::panel2); g.fillRoundedRectangle (btn, btn.getHeight() * 0.5f);
-                g.setColour (on ? c : Palette::line); g.drawRoundedRectangle (btn, btn.getHeight() * 0.5f, 1.0f);
+                g.setColour (on ? c : Palette::panel2); dz::fillRR (g, btn, btn.getHeight() * 0.5f);
+                g.setColour (on ? c : Palette::line); dz::drawRR (g, btn, btn.getHeight() * 0.5f, 1.0f);
                 const float d = btn.getHeight() - 4.0f;
                 g.setColour (on ? Palette::bg : Palette::dim);
                 g.fillEllipse (on ? btn.getRight() - d - 2.0f : btn.getX() + 2.0f, btn.getY() + 2.0f, d, d);
@@ -1387,11 +1438,12 @@ namespace synthui
             g.drawText (fr (fxs::def (type).name), h.withTrimmedLeft (14).toFloat() + Vibe::offsetFor (this), juce::Justification::centredLeft, true);
             if (! in)
             {
-                g.setColour (c.withAlpha (0.07f)); g.fillRoundedRectangle (iconArea.toFloat(), 8.0f);
+                g.setColour (c.withAlpha (0.07f)); dz::fillRR (g, iconArea.toFloat(), 8.0f);
                 g.setOpacity (0.75f);
                 fxs::drawIcon (g, type, iconArea.toFloat().reduced (iconArea.getWidth() * 0.18f, 8.0f), time, c);
                 g.setOpacity (1.0f);
                 g.setColour (Palette::dim); g.setFont (uiFont (11.0f));
+                if (! design::on())
                 g.drawText (fr ("clique pour ajouter"), mixBar, juce::Justification::centred);
             }
             else
@@ -1399,8 +1451,8 @@ namespace synthui
                 // dosage (Mix) : barre à glisser
                 const float mixV = proc.getParam (VariantProcessor::slotId (slot, "Mix"));
                 auto mb = mixBar.toFloat().reduced (0.0f, 1.0f);
-                g.setColour (Palette::panel2); g.fillRoundedRectangle (mb, 3.0f);
-                g.setColour (c.withAlpha (on ? 0.9f : 0.4f)); g.fillRoundedRectangle (mb.withWidth (juce::jmax (6.0f, mb.getWidth() * mixV)), 3.0f);
+                g.setColour (Palette::panel2); dz::fillRR (g, mb, 3.0f);
+                g.setColour (c.withAlpha (on ? 0.9f : 0.4f)); dz::fillRR (g, mb.withWidth (juce::jmax (6.0f, mb.getWidth() * mixV)), 3.0f);
                 g.setColour (mixV > 0.3f && on ? Palette::bg : Palette::text.withAlpha (0.8f)); g.setFont (uiFont (10.5f, juce::Font::bold));
                 g.drawText ("mix " + juce::String ((int) std::round (mixV * 100)) + " %", mixBar.reduced (6, 0), juce::Justification::centredLeft);
             }
@@ -1502,14 +1554,14 @@ namespace synthui
         void paint (juce::Graphics& g) override
         {
             auto r = getLocalBounds().toFloat();
-            g.setColour (Palette::panel.withAlpha (0.55f)); g.fillRoundedRectangle (r, 12.0f);
-            g.setColour (Palette::line); g.drawRoundedRectangle (r.reduced (0.5f), 12.0f, 1.0f);
+            g.setColour (Palette::panel.withAlpha (0.55f)); dz::fillRR (g, r, 12.0f);
+            g.setColour (Palette::line); dz::drawRR (g, r.reduced (0.5f), 12.0f, 1.0f);
             auto t = getLocalBounds().reduced (12, 0).removeFromTop (30);
             g.setColour (Palette::lavender);
-            g.fillRoundedRectangle (juce::Rectangle<float> (4.0f, 14.0f).withCentre ({ (float) t.getX() + 2.0f, (float) t.getCentreY() }), 2.0f);
+            dz::fillRR (g, juce::Rectangle<float> (4.0f, 14.0f).withCentre ({ (float) t.getX() + 2.0f, (float) t.getCentreY() }), 2.0f);
             g.setColour (Palette::text.withAlpha (0.75f));
-            g.setFont (uiFont (12.5f, juce::Font::bold).withExtraKerningFactor (0.08f));
-            g.drawText (fr ("EFFETS RAPIDES"), t.withTrimmedLeft (12).toFloat() + Vibe::offsetFor (this), juce::Justification::centredLeft);
+            g.setFont (design::on() ? uiFont (14.0f, juce::Font::bold) : uiFont (12.5f, juce::Font::bold).withExtraKerningFactor (0.08f));
+            g.drawText (design::on() ? fr ("Effets rapides") : fr ("EFFETS RAPIDES"), t.withTrimmedLeft (12).toFloat() + Vibe::offsetFor (this), juce::Justification::centredLeft);
         }
         void paintOverChildren (juce::Graphics& g) override
         {

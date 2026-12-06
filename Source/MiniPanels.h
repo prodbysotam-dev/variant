@@ -124,7 +124,7 @@ public:
         refresh();
     }
 
-    static constexpr int logicalW = 520, logicalH = 200;
+    static constexpr int logicalW = 720, logicalH = 200;
 
     void paint (juce::Graphics& g) override
     {
@@ -139,8 +139,8 @@ public:
         kb.setBounds (top.removeFromLeft (160)); top.removeFromLeft (8);
         rec.setBounds (top.removeFromLeft (100));
         r.removeFromTop (8);
-        const int pw = r.getWidth() / 8, ph = r.getHeight() / 2;
-        for (int i = 0; i < pads.size(); ++i) pads[i]->setBounds (r.getX() + (i % 8) * pw, r.getY() + (i / 8) * ph, pw, ph);
+        const int cols = slicer::padsPerBank / 2, pw = r.getWidth() / cols, ph = r.getHeight() / 2;
+        for (int i = 0; i < pads.size(); ++i) pads[i]->setBounds (r.getX() + (i % cols) * pw, r.getY() + (i / cols) * ph, pw, ph);
     }
 
 private:

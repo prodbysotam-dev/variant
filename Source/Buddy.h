@@ -31,13 +31,13 @@ public:
         if (tailLeft)   // Kick à gauche (barre latérale) : la bulle part vers la droite, pointe en bas à gauche
         {
             b.removeFromLeft (10.0f);
-            p.addRoundedRectangle (b, 14.0f);
+            dz::addRR (p, b, 14.0f);
             tail.addTriangle (b.getX() + 1.0f, b.getBottom() - 42.0f, b.getX() + 1.0f, b.getBottom() - 20.0f, b.getX() - 10.0f, b.getBottom() - 12.0f);
         }
         else
         {
             b.removeFromBottom (10.0f);
-            p.addRoundedRectangle (b, 14.0f);
+            dz::addRR (p, b, 14.0f);
             // pointe vers le bonhomme (en bas à droite)
             tail.addTriangle (b.getRight() - 46.0f, b.getBottom() - 1.0f, b.getRight() - 22.0f, b.getBottom() - 1.0f, b.getRight() - 18.0f, b.getBottom() + 10.0f);
         }
@@ -82,21 +82,11 @@ inline const std::vector<BuddySkin>& buddySkins()
     // répliques : les skins francophones disent tous la même phrase, les skins anglais gardent leurs phrases d'origine,
     // Tony Soprano dit juste « Gabagool ». (1 chance sur 100 : « TA GUEULE », 1 sur 200 : « GROS CON VA » — voir randomQuote)
     static const char* fr1 = "Ça dit quoi le sang ? Tranquille.";
+    // 3 personnages seulement : Mélenchon, Tony Soprano, Patrick Saint-Éloi
     static const std::vector<BuddySkin> s {
         { "Jean-Luc Mélenchon", { fr1 } },
         { "Tony Soprano",       { "Gabagool" } },
-        { "Orang-outan",        { fr1 } },
-        { "Steve",              { fr1 } },
-        { "Terroriste",         { "Bomb has been planted.", "Rush B, no stop!", "Go go go!" } },
-        { "Anti-terroriste",    { "Counter-terrorists win.", "Fire in the hole!", "Bomb has been defused." } },
-        { "Claude Nougaro",     { fr1 } },
         { "Patrick Saint-Éloi", { fr1 } },
-        { "Wiz Khalifa",        { "Black and yellow!", "Work hard, play hard.", "We dem boyz!" } },
-        { "Caballero",          { fr1 } },
-        { "JeanJass",           { fr1 } },
-        { "Cube Geometry",      { fr1 } },
-        { "Sassy the Sasquatch", { "Oi!", "Yeah nah, mate.", "How ya goin', mate?" } },
-        { "Aussie",             { "G'day mate!", "No worries, mate.", "Throw another shrimp on the barbie!" } },
     };
     return s;
 }
@@ -306,7 +296,7 @@ private:
     }
 
     // dessin à utiliser pour chaque skin de la liste
-    static int artFor (int s) { static const int a[] = { 0, 2, 3, 4, 7, 8, 100, 101, 104, 105, 106, 109, 110, 111 }; return a[juce::jlimit (0, 13, s)]; }
+    static int artFor (int s) { static const int a[] = { 0, 2, 101 }; return a[juce::jlimit (0, 2, s)]; }
 
     void draw (PixelGrid& p, bool action, bool blink, bool mouthOpen) const
     {
@@ -378,6 +368,21 @@ private:
                 p.fr (20, 18, 6, 2, 0xff6b4226); p.fr (20, 18, 6, 1, 0xff8a5a36); p.fr (26, 18, 1, 2, 0xffff6a2a); p.f (27, 18, 0xffffc070);   // cigare
                 break;
             }
+            case 200:   // Kick : le skateur de Variant — casquette, sweat à capuche et planche ; le sweat prend la couleur du thème
+            {
+                const juce::uint32 sk = 0xffe8b48e, hood = Palette::blue.getARGB(), cap = Palette::text.getARGB(), hair = 0xff3a2414;
+                body (p, sk, hood, hood, 0xff2b2f3a, 0xfff2f2f2, action);
+                p.fr (12, 24, 8, 1, shade (hood, -0.25f));                                        // col de la capuche
+                p.fr (12, 32, 8, 4, shade (hood, -0.15f));                                        // poche ventrale
+                p.fr (14, 25, 1, 4, 0xffeeeeee); p.fr (17, 25, 1, 4, 0xffeeeeee);                // cordons
+                face (p, sk, blink, mouthOpen, 0xff2a1a10, 4, 8, hair);
+                p.rect (4, 2, 8, 2, cap); p.fr (8, 7, 16, 1, shade (cap, -0.25f));                // casquette
+                p.fr (22, 7, 7, 2, cap);                                                           // visière
+                p.fr (8, 8, 2, 3, hair); p.fr (22, 9, 2, 2, hair);                                 // cheveux qui dépassent
+                p.fr (3, 50, 26, 1, 0xff7a4a26); p.f (2, 49, 0xff7a4a26); p.f (29, 49, 0xff7a4a26); // planche
+                p.fr (6, 51, 2, 1, 0xff1a1a1a); p.fr (24, 51, 2, 1, 0xff1a1a1a);                   // roues
+                break;
+            }
             case 3:   // orang-outan : fourrure rousse texturée, bajoues, longs bras, banane
             {
                 const juce::uint32 fur = 0xffc8531e, furD = 0xffa3401a, furL = 0xffe0702e, face0 = 0xffd9a17a;
@@ -402,6 +407,8 @@ private:
                 p.rect (5, 2, 6, 1, fur); p.set (6, 1, fur); p.set (9, 1, fur); p.f (15, 1, furL); p.f (17, 0, furL);   // touffe
                 p.fr (28, 41, 2, 6, 0xffffd84a); p.fr (29, 40, 2, 1, 0xffffd84a); p.f (30, 39, 0xff6b4a1a); p.f (28, 47, 0xff6b4a1a);   // banane
                 p.fr (29, 42, 1, 4, 0xffe8b830);
+                { const juce::uint32 band = Palette::blue.getARGB();   // bandana aux couleurs du thème
+                  p.fr (5, 7, 22, 2, band); p.fr (27, 8, 2, 2, band); p.fr (28, 10, 2, 2, shade (band, -0.2f)); }
                 break;
             }
             case 4:   // Steve : tout en cubes, texture de skin Minecraft, pioche en diamant
@@ -607,7 +614,7 @@ private:
             case 109:   // cube façon Geometry Dash : carré jaune à bord cyan avec un visage, qui saute
             {
                 const int jump = action ? (int) (std::abs (std::sin (t * 9.0f)) * 8.0f) : 0;
-                const juce::uint32 yel = 0xfff2e12e, cyan = 0xff38e0f0, dark = 0xff10303a;
+                const juce::uint32 yel = Palette::blue.getARGB(), cyan = Palette::text.getARGB(), dark = Palette::bg.getARGB();   // couleurs du thème
                 const int y0 = 22 - jump;
                 p.fr (4, y0, 24, 24, cyan);
                 p.fr (7, y0 + 3, 18, 18, yel);
@@ -748,14 +755,14 @@ private:
                 // butterfly : deux manches qui s'ouvrent et se referment autour de la lame
                 const float open = 0.5f + 0.5f * std::sin (t * 11.0f);
                 g.addTransform (juce::AffineTransform::rotation (std::sin (t * 5.0f) * 0.6f).translated (hand));
-                juce::Path bladeP; bladeP.addRoundedRectangle (0.0f, -cell * 0.3f, cell * 3.4f, cell * 0.6f, cell * 0.25f);
+                juce::Path bladeP; dz::addRR (bladeP, 0.0f, -cell * 0.3f, cell * 3.4f, cell * 0.6f, cell * 0.25f);
                 g.setColour (juce::Colour (0xffe2e6ec)); g.fillPath (bladeP);
                 for (int side = -1; side <= 1; side += 2)
                 {
                     g.saveState();
                     g.addTransform (juce::AffineTransform::rotation (side * (0.15f + open * 2.6f)));
                     g.setColour (side < 0 ? juce::Colour (0xff3b6aa8) : juce::Colour (0xff2d4f80));
-                    g.fillRoundedRectangle (-cell * 3.2f, -cell * 0.32f, cell * 3.2f, cell * 0.64f, cell * 0.3f);
+                    dz::fillRR (g, -cell * 3.2f, -cell * 0.32f, cell * 3.2f, cell * 0.64f, cell * 0.3f);
                     g.restoreState();
                 }
             }

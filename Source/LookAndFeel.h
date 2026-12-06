@@ -51,6 +51,53 @@ namespace ui
     inline bool flat() { return level >= 3; }
 }
 
+// Direction de design (refonte décembre 2026), choisie à la compilation (-DVARIANT_DESIGN=1|2|3) :
+//   0 = interface actuelle · 1 = « Console » (sombre, angles nets, ambre) · 2 = « Papier » (clair, encre, barre latérale)
+//   3 = « Studio » (sombre neutre, barre d'icônes à gauche) · 4 = « Orbite » (verre, arrondis, dégradés, dock en bas)
+// Version créateur : la variable VARIANT_DESIGN permet de comparer sans recompiler.
+#ifndef VARIANT_DESIGN
+ #define VARIANT_DESIGN 0
+#endif
+namespace design
+{
+    inline int read()
+    {
+       #if ! VARIANT_PUBLIC
+        const auto e = juce::SystemStats::getEnvironmentVariable ("VARIANT_DESIGN", {});
+        if (e.isNotEmpty()) return juce::jlimit (0, 4, e.getIntValue());
+       #endif
+        return VARIANT_DESIGN;
+    }
+    inline const int id = read();
+    inline bool on()      { return id > 0; }
+    inline bool console() { return id == 1; }
+    inline bool paper()   { return id == 2; }
+    inline bool studio()  { return id == 3; }
+    inline bool orbit()   { return id == 4; }   // D : tout rond, verre et dégradés, navigation en dock en bas
+    // angles : nets partout (le grand arrondi « pilule » est retiré)
+    inline float radius (float r)
+    {
+        if (id == 0) return r;
+        if (id == 4) return r * 1.25f < 6.0f ? 6.0f : r * 1.25f;   // D : arrondi franc mais pas en pilules (l inverse des angles nets de A/B/C)
+        const float cap = id == 1 ? 2.0f : (id == 2 ? 0.0f : 3.0f);
+        return r < cap ? r : cap;
+    }
+}
+
+// Remplacent g.fillRoundedRectangle / drawRoundedRectangle / p.addRoundedRectangle : l'arrondi suit la direction de design
+namespace dz
+{
+    inline void fillRR (juce::Graphics& g, juce::Rectangle<float> r, float cs) { g.fillRoundedRectangle (r, design::radius (cs)); }
+    inline void fillRR (juce::Graphics& g, float x, float y, float w, float h, float cs) { g.fillRoundedRectangle (x, y, w, h, design::radius (cs)); }
+    inline void drawRR (juce::Graphics& g, juce::Rectangle<float> r, float cs, float t) { g.drawRoundedRectangle (r, design::radius (cs), t); }
+    inline void drawRR (juce::Graphics& g, float x, float y, float w, float h, float cs, float t) { g.drawRoundedRectangle (x, y, w, h, design::radius (cs), t); }
+    template <typename T> inline void addRR (juce::Path& p, juce::Rectangle<T> r, float cs) { p.addRoundedRectangle (r.toFloat(), design::radius (cs)); }
+    inline void addRR (juce::Path& p, float x, float y, float w, float h, float cs) { p.addRoundedRectangle (x, y, w, h, design::radius (cs)); }
+    inline void addRR (juce::Path& p, float x, float y, float w, float h, float cx, float cy) { p.addRoundedRectangle (x, y, w, h, design::radius (cx), design::radius (cy)); }
+    inline void addRR (juce::Path& p, float x, float y, float w, float h, float cx, float cy, bool a, bool b, bool c, bool d)
+    { p.addRoundedRectangle (x, y, w, h, design::radius (cx), design::radius (cy), a, b, c, d); }
+}
+
 // Vibration des textes avec les basses (à la place de toute la fenêtre qui tremblait)
 namespace Vibe
 {
@@ -72,7 +119,7 @@ namespace themes
     inline const std::vector<Theme>& list()
     {
         //                         bg          panel       panel2      line        text        dim         accent1     accent2     accent3     accent4     accent5     keyWhite    keyBlack
-        static const std::vector<Theme> t {
+        static const std::vector<Theme> t = [] { std::vector<Theme> v {
             { "Minuit", { 0xff0e1016, 0xff161921, 0xff1d212c, 0xff2a2f3d, 0xffe9ecf3, 0xff878da0, 0xff6ea8ff, 0xff5ccfc4, 0xffe58fb8, 0xff9a8cff, 0xffffb36b, 0xffe6e9f0, 0xff15181f } },
             { "Graphite", { 0xff141518, 0xff1b1c20, 0xff23252a, 0xff31333a, 0xffeeeff1, 0xff8d9099, 0xff8fb4d9, 0xff9cc9b4, 0xffd9a0ad, 0xffb3a7d9, 0xffd9b48f, 0xffe8e9ec, 0xff1a1b1f } },
             { "Néon", { 0xff0c0a14, 0xff14111f, 0xff1c1829, 0xff2d2740, 0xfff1edff, 0xff958cb3, 0xff4dd8ff, 0xff4dffc3, 0xffff4fd8, 0xffa66bff, 0xffffb84d, 0xffece8ff, 0xff15121f } },
@@ -99,8 +146,53 @@ namespace themes
             { "Cubase",         { 0xff20232a, 0xff2a2e37, 0xff333844, 0xff454b59, 0xffe4e8f0, 0xff97a0b2, 0xff4a90e2, 0xff5fd3a0, 0xffe0607e, 0xffa98bf0, 0xfff09a3a, 0xffeef1f8, 0xff191b21 } },
             { "Jungle", { 0xff0d1410, 0xff131c16, 0xff19251d, 0xff26362b, 0xffeef3e6, 0xff93a58f, 0xff7fd36b, 0xff4fc3a0, 0xffff8a5c, 0xffc6e86a, 0xffffd45c, 0xffeef4e6, 0xff0e1a12 } },
             { "Désert",         { 0xff22160e, 0xff2e2015, 0xff3a2a1c, 0xff58422b, 0xfffaeedd, 0xffbaa084, 0xff6ab0d0, 0xff9cc46a, 0xffe8664a, 0xffd9b36a, 0xffe8a25a, 0xfff6ead6, 0xff20150d } },
+            // Orchid : raccord avec le thème « orchidée » de FL Studio (noir profond, texte rose pâle, un seul accent rose-violet, pas d orange)
+            { "Orchid",         { 0xff0f0f10, 0xff171618, 0xff1f1d20, 0xff2e2a2f, 0xfff3e6f0, 0xff9c8899, 0xffe6a8dc, 0xffc994d6, 0xfff0a8d0, 0xff9a68ae, 0xffefb6e2, 0xfff4ecf2, 0xff151316 } },
+            // thèmes des directions de design : une seule couleur d'action, le reste en neutres
+            { "Console",        { 0xff111214, 0xff18191c, 0xff202226, 0xff2e3035, 0xffeae7e0, 0xff8e8f93, 0xffffb000, 0xffd8d3c6, 0xffff5533, 0xffa4a7ac, 0xffffb000, 0xffe6e3dc, 0xff151618 } },
+            { "Papier",         { 0xffededea, 0xfff8f8f6, 0xffe2e2dd, 0xffc4c4bd, 0xff111111, 0xff66655f, 0xffe5281c, 0xff111111, 0xffe5281c, 0xff66655f, 0xff111111, 0xfffbfbf9, 0xff1a1a1a } },
+            { "Studio",         { 0xff0c0c0d, 0xff151516, 0xff1d1d1f, 0xff2b2b2e, 0xfff1f0ed, 0xff818186, 0xff2fd67b, 0xffe9e8e4, 0xffff453a, 0xff9c9ca2, 0xff2fd67b, 0xffeceae6, 0xff141415 } },
+            { "Orbite",         { 0xff161514, 0xff1f1e1c, 0xff292725, 0xff3a3734, 0xfff2eee8, 0xff9a948c, 0xffff5a1f, 0xff8fb8a8, 0xffd9826b, 0xffb3aa9f, 0xffe8b04a, 0xfff0ece6, 0xff181716 } },
         };
+        if (! design::on()) v.resize (v.size() - 4);   // interface actuelle : pas de thèmes de design dans la liste
+        else
+        {
+            // refonte : seulement des thèmes bien différents les uns des autres (les sombres « presque pareils » et les DAW gris sont retirés)
+            static const juce::StringArray keep { "Minuit", juce::String::fromUTF8 ("Néon"), "Braise", "Noir & blanc", "Porcelaine", "Sakura", "Jungle",
+                                                  "FL Studio", "Palestine", "La France insoumise", juce::String::fromUTF8 ("Brésil"), "Orchid", "Console", "Papier", "Studio", "Orbite" };
+            const int n = (int) v.size();
+            std::vector<Theme> kept;
+            for (int i = 0; i < n; ++i)
+                if (i >= n - 4 || (keep.contains (juce::String::fromUTF8 (v[(size_t) i].name)) && juce::String::fromUTF8 (v[(size_t) i].name) != "Papier"))
+                    kept.push_back (v[(size_t) i]);
+            v = kept;
+        }
+        return v; } ();
         return t;
+    }
+
+    // thème par défaut de la direction de design active (les 3 derniers de la liste)
+    inline int designIndex() { return (int) list().size() - 4 + juce::jlimit (0, 3, design::id - 1); }
+    inline juce::String settingsKey() { return design::on() ? "themeD" + juce::String (design::id) : juce::String ("theme"); }
+
+    // thème choisi, retrouvé par son nom (un thème ajouté dans la liste ne décale plus le choix de la personne).
+    // Anciens réglages (numéro seul) : dans les versions de design, « Orchid » s est glissé avant les 4 thèmes de design.
+    inline int savedIndex (juce::PropertiesFile& st, int fallback)
+    {
+        const auto& l = list();
+        const auto nm = st.getValue (settingsKey() + "Name");
+        if (nm.isNotEmpty())
+            for (int i = 0; i < (int) l.size(); ++i) if (juce::String::fromUTF8 (l[(size_t) i].name) == nm) return i;
+        if (! st.containsKey (settingsKey())) return fallback;
+        int idx = st.getIntValue (settingsKey(), fallback);
+        if (design::on() && idx >= (int) l.size() - 5) ++idx;
+        return juce::jlimit (0, (int) l.size() - 1, idx);
+    }
+    inline void storeIndex (juce::PropertiesFile& st, int index)
+    {
+        const auto& l = list();
+        st.setValue (settingsKey(), index);
+        if (juce::isPositiveAndBelow (index, (int) l.size())) st.setValue (settingsKey() + "Name", juce::String::fromUTF8 (l[(size_t) index].name));
     }
 
     inline void apply (int index)
@@ -129,6 +221,15 @@ inline juce::Font uiFont (float h, int style = juce::Font::plain)
 {
     { const float mn = ui::flat() ? 14.0f : 12.5f; h = h < mn ? mn : h; }   // V3 : jamais de texte minuscule
     const int l = i18n::current().load();
+   #if JUCE_WINDOWS
+    // directions de design : une police propre à chacune (plus de Segoe UI partout)
+    if (design::on() && l != i18n::JA && l != i18n::ZH)
+    {
+        if (design::console()) return juce::Font (juce::FontOptions ("Bahnschrift", h, style));
+        if (design::studio())  return juce::Font (juce::FontOptions ("Corbel", h + 0.5f, style));
+        if (design::orbit())   return juce::Font (juce::FontOptions ("Trebuchet MS", h, style));
+    }
+   #endif
     if (l != i18n::JA && l != i18n::ZH)
    #if JUCE_MAC   // polices du Mac (Segoe UI n existe que sur Windows)
     if (l == i18n::JA) return juce::Font (juce::FontOptions ("Hiragino Sans", h, style));
@@ -185,8 +286,8 @@ namespace icons
             {
                 const juce::Rectangle<float> back (x + s * 0.32f, y + s * 0.06f, s * 0.60f, s * 0.60f);
                 juce::Rectangle<float> front (x + s * 0.08f, y + s * 0.34f, s * 0.60f, s * 0.60f);
-                g.drawRoundedRectangle (back, s * 0.10f, lw);
-                g.drawRoundedRectangle (front, s * 0.10f, lw);
+                dz::drawRR (g, back, s * 0.10f, lw);
+                dz::drawRR (g, front, s * 0.10f, lw);
                 g.fillRect (front.removeFromTop (s * 0.16f).reduced (lw * 0.5f, 0.0f));   // barre de titre de la fenêtre détachée
                 break;
             }
@@ -214,11 +315,11 @@ namespace icons
                 p.lineTo (x + s * 0.9f, y + s * 0.9f); p.lineTo (x + s * 0.1f, y + s * 0.9f); p.closeSubPath();
                 g.strokePath (p, juce::PathStrokeType (lw, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                 g.fillRect (juce::Rectangle<float> (x + s * 0.28f, y + s * 0.1f, s * 0.36f, s * 0.24f));   // volet
-                g.drawRoundedRectangle (juce::Rectangle<float> (x + s * 0.24f, y + s * 0.54f, s * 0.52f, s * 0.36f), k * 0.3f, lw * 0.8f);   // étiquette
+                dz::drawRR (g, juce::Rectangle<float> (x + s * 0.24f, y + s * 0.54f, s * 0.52f, s * 0.36f), k * 0.3f, lw * 0.8f);   // étiquette
                 break;
             }
             case 0x25CF: g.fillEllipse (b.reduced (s * 0.2f)); break;                  // enregistrer
-            case 0x25A0: g.fillRoundedRectangle (b.reduced (s * 0.24f), s * 0.06f); break;   // stop
+            case 0x25A0: dz::fillRR (g, b.reduced (s * 0.24f), s * 0.06f); break;   // stop
             case 0x25B6: case 0x25C0:                                                  // flèches
             {
                 juce::Path p;
@@ -256,14 +357,14 @@ inline void drawTabIcon (juce::Graphics& g, int idx, juce::Rectangle<float> b, j
             p.startNewSubPath (x + w * 0.71f, y + h * 0.45f + w * 0.21f); p.lineTo (x + w * 0.88f, y + h * 0.45f + w * 0.1f);
             g.strokePath (p, st); break;
         case 2:   // accords : 3 notes empilées
-            for (int i = 0; i < 3; ++i) g.fillRoundedRectangle (x + w * (0.1f + 0.12f * i), y + h * (0.68f - 0.26f * i), w * 0.5f, h * 0.18f, 2.0f);
+            for (int i = 0; i < 3; ++i) dz::fillRR (g, x + w * (0.1f + 0.12f * i), y + h * (0.68f - 0.26f * i), w * 0.5f, h * 0.18f, 2.0f);
             break;
         case 3:   // arpège : escalier
             p.startNewSubPath (x + 1.0f, y + h - 2.0f);
             for (int i = 0; i < 4; ++i) { p.lineTo (x + 1.0f + w * 0.24f * i, y + h - 2.0f - h * 0.24f * i); p.lineTo (x + 1.0f + w * 0.24f * (i + 1), y + h - 2.0f - h * 0.24f * i); }
             g.strokePath (p, st); break;
         case 4:   // sampler : ciseaux / tranches
-            for (int i = 0; i < 3; ++i) g.drawRoundedRectangle (x + w * (0.05f + 0.31f * i), y + h * 0.25f, w * 0.26f, h * 0.5f, 2.0f, 1.6f);
+            for (int i = 0; i < 3; ++i) dz::drawRR (g, x + w * (0.05f + 0.31f * i), y + h * 0.25f, w * 0.26f, h * 0.5f, 2.0f, 1.6f);
             break;
         default:  // synthé : sinus
             p.startNewSubPath (x, y + h * 0.5f);
@@ -306,9 +407,12 @@ public:
     }
 
 
+#include "DesignLnf.inc"
+
     void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
                            float a0, float a1, juce::Slider& s) override
     {
+        if (design::on()) { drawRotaryD (g, juce::Rectangle<int> (x, y, w, h).toFloat(), pos, a0, a1, s); return; }
         const auto b      = juce::Rectangle<int> (x, y, w, h).toFloat();
         const auto c      = b.getCentre();
         const float rad   = juce::jmin (b.getWidth(), b.getHeight()) * 0.5f - 3.0f;
@@ -441,19 +545,19 @@ public:
             const float rr = juce::jmin (10.0f, b.getHeight() * 0.5f);
             const auto solid = ! s.isEnabled() ? Palette::dim : (accent.getSaturation() < 0.25f ? (Palette::light ? juce::Colours::black : juce::Colours::white) : accent);
             g.setColour (Palette::light ? juce::Colours::black.withAlpha (0.10f) : juce::Colours::black.withAlpha (0.45f));
-            g.fillRoundedRectangle (b, rr);
+            dz::fillRR (g, b, rr);
             g.setColour (Palette::text.withAlpha (0.10f));
-            g.drawRoundedRectangle (b.reduced (0.5f), rr, 1.0f);
+            dz::drawRR (g, b.reduced (0.5f), rr, 1.0f);
             const float zero = (s.getMinimum() < 0.0 && s.getMaximum() > 0.0) ? b.getX() + (float) s.valueToProportionOfLength (0.0) * b.getWidth() : b.getX();
             const float px = juce::jlimit (b.getX(), b.getRight(), sliderPos);
-            juce::Path clip; clip.addRoundedRectangle (b, rr);
+            juce::Path clip; dz::addRR (clip, b, rr);
             g.saveState();
             g.reduceClipRegion (clip);
             const auto fillR = juce::Rectangle<float> (juce::jmin (zero, px), b.getY(), std::abs (px - zero), b.getHeight());
             g.setColour (solid);   // couleur franche, pas de dégradé pastel
             g.fillRect (fillR);
             g.restoreState();
-            if (s.isMouseOverOrDragging()) { g.setColour (accent.withAlpha (0.7f)); g.drawRoundedRectangle (b, rr, 1.4f); }
+            if (s.isMouseOverOrDragging()) { g.setColour (accent.withAlpha (0.7f)); dz::drawRR (g, b, rr, 1.4f); }
             // texte lisible des deux côtés du remplissage
             const auto t = b.reduced (12.0f, 0.0f);
             const auto onFill = solid.getPerceivedBrightness() > 0.55f ? juce::Colours::black : juce::Colours::white;
@@ -489,16 +593,16 @@ public:
             const float rr = juce::jmin (track.getWidth(), track.getHeight()) * 0.5f;
             // couleur franche : la couleur du thème bien pleine, ou blanc / noir pur pour les réglages neutres — jamais pastel
             g.setColour (Palette::light ? juce::Colours::black.withAlpha (0.10f) : juce::Colours::black.withAlpha (0.45f));
-            g.fillRoundedRectangle (track, rr);
+            dz::fillRR (g, track, rr);
             g.setColour (Palette::text.withAlpha (0.10f));
-            g.drawRoundedRectangle (track.reduced (0.5f), rr, 1.0f);
-            juce::Path clip; clip.addRoundedRectangle (track, rr);
+            dz::drawRR (g, track.reduced (0.5f), rr, 1.0f);
+            juce::Path clip; dz::addRR (clip, track, rr);
             g.saveState();
             g.reduceClipRegion (clip);
             g.setColour (solid);
             g.fillRect (filled);
             g.restoreState();
-            if (s.isMouseOverOrDragging()) { g.setColour (accent.withAlpha (0.75f)); g.drawRoundedRectangle (track, rr, 1.3f); }
+            if (s.isMouseOverOrDragging()) { g.setColour (accent.withAlpha (0.75f)); dz::drawRR (g, track, rr, 1.3f); }
         };
         g.setFont (uiFont (14.0f, juce::Font::bold));
         if (horiz)
@@ -522,6 +626,7 @@ public:
     void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&,
                                bool over, bool down) override
     {
+        if (design::on()) { drawButtonBackgroundD (g, b, over, down); return; }
         // style moderne : pilule arrondie, verre sombre quand éteint, dégradé lumineux + halo quand allumé,
         // le bouton se resserre légèrement au clic
         auto r = b.getLocalBounds().toFloat().reduced (2.0f);
@@ -538,8 +643,8 @@ public:
             {
                 // V1 : onglets en commande segmentée, l'actif plein (couleur de la page), les autres en texte seul
                 t = t.reduced (2.0f, 3.0f);
-                if (on) { g.setColour (accent); g.fillRoundedRectangle (t, t.getHeight() * 0.5f); }
-                else if (over) { g.setColour (Palette::text.withAlpha (0.07f)); g.fillRoundedRectangle (t, t.getHeight() * 0.5f); }
+                if (on) { g.setColour (accent); dz::fillRR (g, t, t.getHeight() * 0.5f); }
+                else if (over) { g.setColour (Palette::text.withAlpha (0.07f)); dz::fillRR (g, t, t.getHeight() * 0.5f); }
                 return;
             }
             if (ui::sidebar())
@@ -549,18 +654,18 @@ public:
                 if (on || over)
                 {
                     g.setColour (on ? accent.withAlpha (Palette::light ? 0.16f : 0.14f) : Palette::text.withAlpha (0.05f));
-                    g.fillRoundedRectangle (t, 8.0f);
+                    dz::fillRR (g, t, 8.0f);
                 }
-                if (on) { g.setColour (accent); g.fillRoundedRectangle (t.getX(), t.getY() + 9.0f, 3.0f, t.getHeight() - 18.0f, 1.5f); }
+                if (on) { g.setColour (accent); dz::fillRR (g, t.getX(), t.getY() + 9.0f, 3.0f, t.getHeight() - 18.0f, 1.5f); }
                 return;
             }
             // V3 : texte seul, trait de couleur sous l'onglet actif sur toute sa largeur
-            if (over && ! on) { g.setColour (Palette::text.withAlpha (0.05f)); g.fillRoundedRectangle (t.reduced (2.0f, 6.0f), 6.0f); }
+            if (over && ! on) { g.setColour (Palette::text.withAlpha (0.05f)); dz::fillRR (g, t.reduced (2.0f, 6.0f), 6.0f); }
             if (on)
             {
                 g.setGradientFill (juce::ColourGradient (accent.withAlpha (0.0f), 0.0f, t.getY() + 4.0f, accent.withAlpha (Palette::light ? 0.16f : 0.20f), 0.0f, t.getBottom(), false));
-                g.fillRoundedRectangle (t.reduced (2.0f, 5.0f), 6.0f);
-                g.setColour (accent); g.fillRoundedRectangle (t.getX() + 8.0f, t.getBottom() - 3.0f, t.getWidth() - 16.0f, 3.0f, 1.5f);
+                dz::fillRR (g, t.reduced (2.0f, 5.0f), 6.0f);
+                g.setColour (accent); dz::fillRR (g, t.getX() + 8.0f, t.getBottom() - 3.0f, t.getWidth() - 16.0f, 3.0f, 1.5f);
             }
             return;
         }
@@ -569,13 +674,13 @@ public:
         {
             // V3 : boutons plats rectangulaires (rayon 5), sans contour au repos : la couleur ne sert qu'à l'action principale
             const float rr = juce::jmin (r.getHeight() * 0.5f, 5.0f);
-            if (on) { g.setColour (accent.brighter (over ? 0.1f : 0.0f)); g.fillRoundedRectangle (r, rr); return; }
+            if (on) { g.setColour (accent.brighter (over ? 0.1f : 0.0f)); dz::fillRR (g, r, rr); return; }
             const bool tinted = base.getAlpha() > 0 && base.getAlpha() < 250 && base.getSaturation() > 0.15f;
             auto fill = tinted ? base.withAlpha (juce::jmin (0.30f, base.getFloatAlpha())) : Palette::text.withAlpha (Palette::light ? 0.06f : 0.07f);
             if (over) fill = fill.withMultipliedAlpha (1.6f);
             g.setColour (fill);
-            g.fillRoundedRectangle (r, rr);
-            if (b.hasKeyboardFocus (false)) { g.setColour (accent.withAlpha (0.6f)); g.drawRoundedRectangle (r.reduced (0.5f), rr, 1.0f); }
+            dz::fillRR (g, r, rr);
+            if (b.hasKeyboardFocus (false)) { g.setColour (accent.withAlpha (0.6f)); dz::drawRR (g, r.reduced (0.5f), rr, 1.0f); }
             return;
         }
 
@@ -586,14 +691,14 @@ public:
             if (on)
             {
                 g.setColour (accent.brighter (over ? 0.1f : 0.0f));
-                g.fillRoundedRectangle (r, rr);
+                dz::fillRR (g, r, rr);
             }
             else
             {
                 g.setColour (base.brighter (Palette::light ? 0.0f : (over ? 0.10f : 0.04f)));
-                g.fillRoundedRectangle (r, rr);
+                dz::fillRR (g, r, rr);
                 g.setColour (over ? accent.withAlpha (0.8f) : Palette::text.withAlpha (Palette::light ? 0.16f : 0.09f));
-                g.drawRoundedRectangle (r.reduced (0.5f), rr, 1.0f);
+                dz::drawRR (g, r.reduced (0.5f), rr, 1.0f);
             }
             return;
         }
@@ -601,21 +706,21 @@ public:
         if (on && ui::v1())
         {
             g.setColour (accent.brighter (over ? 0.1f : 0.0f));   // V1 : plein, sans halo ni reflet
-            g.fillRoundedRectangle (r, juce::jmin (r.getHeight() * 0.5f, 8.0f));
+            dz::fillRR (g, r, juce::jmin (r.getHeight() * 0.5f, 8.0f));
         }
         else if (on)
         {
             for (int k = 3; k >= (ui::level >= 1 ? 3 : 1); --k)   // halo doux autour (un seul anneau, plus discret, en interface optimisée)
             {
                 g.setColour (accent.withAlpha (0.07f * (float) (4 - k)));
-                g.fillRoundedRectangle (r.expanded ((float) k * 1.2f), radius + (float) k * 1.2f);
+                dz::fillRR (g, r.expanded ((float) k * 1.2f), radius + (float) k * 1.2f);
             }
             const auto a2 = accent.withRotatedHue (-0.06f).brighter (0.15f);
             g.setGradientFill (juce::ColourGradient (a2.brighter (over ? 0.12f : 0.0f), r.getX(), r.getY(),
                                                      accent.darker (0.12f), r.getRight(), r.getBottom(), false));
-            g.fillRoundedRectangle (r, radius);
+            dz::fillRR (g, r, radius);
             g.setColour (juce::Colours::white.withAlpha (0.28f));
-            g.drawRoundedRectangle (r.reduced (0.5f), radius, 1.0f);
+            dz::drawRR (g, r.reduced (0.5f), radius, 1.0f);
         }
         else if (ui::v1())
         {
@@ -624,18 +729,18 @@ public:
             const bool tinted = base.getAlpha() > 0 && base.getSaturation() > 0.15f;
             const auto b2 = tinted ? base.withMultipliedAlpha (0.55f) : base;
             g.setColour (b2.brighter (Palette::light ? 0.0f : (over ? 0.14f : 0.06f)));
-            g.fillRoundedRectangle (r, rr);
+            dz::fillRR (g, r, rr);
             g.setColour (over ? accent.withAlpha (0.7f) : (tinted ? base.withAlpha (0.55f) : Palette::text.withAlpha (Palette::light ? 0.18f : 0.10f)));
-            g.drawRoundedRectangle (r.reduced (0.5f), rr, 1.0f);
+            dz::drawRR (g, r.reduced (0.5f), rr, 1.0f);
         }
         else
         {
             const auto top = base.brighter (Palette::light ? 0.03f : (over ? 0.16f : 0.09f));
             g.setGradientFill (juce::ColourGradient (top, r.getX(), r.getY(), base.darker (Palette::light ? 0.02f : 0.08f), r.getX(), r.getBottom(), false));
-            g.fillRoundedRectangle (r, radius);
+            dz::fillRR (g, r, radius);
             // fin liseré : clair en haut (reflet de verre), accent au survol
             g.setColour (over ? accent.withAlpha (0.75f) : Palette::text.withAlpha (Palette::light ? 0.22f : 0.12f));
-            g.drawRoundedRectangle (r.reduced (0.5f), radius, over ? 1.3f : 1.0f);
+            dz::drawRR (g, r.reduced (0.5f), radius, over ? 1.3f : 1.0f);
             if (! Palette::light)
             {
                 g.setColour (juce::Colours::white.withAlpha (0.06f));
@@ -648,6 +753,7 @@ public:
 
     void drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool over, bool) override
     {
+        if (design::on()) { drawToggleD (g, b, over); return; }
         auto r = b.getLocalBounds().toFloat();
         const bool on = b.getToggleState();
         const auto accent = b.isColourSpecified (juce::ToggleButton::tickColourId)
@@ -657,12 +763,12 @@ public:
             // V3, quand il y a la place : grande tuile cliquable (toute la case), voyant + grand interrupteur, texte lisible
             auto t = r.reduced (1.0f);
             g.setColour (on ? accent.withAlpha (Palette::light ? 0.18f : 0.16f) : Palette::text.withAlpha (over ? 0.09f : 0.055f));
-            g.fillRoundedRectangle (t, 8.0f);
+            dz::fillRR (g, t, 8.0f);
             g.setColour (on ? accent.withAlpha (0.85f) : Palette::text.withAlpha (over ? 0.25f : 0.10f));
-            g.drawRoundedRectangle (t.reduced (0.5f), 8.0f, on ? 1.4f : 1.0f);
+            dz::drawRR (g, t.reduced (0.5f), 8.0f, on ? 1.4f : 1.0f);
             auto sw = t.removeFromLeft (52.0f).withSizeKeepingCentre (38.0f, 20.0f);
             g.setColour (on ? accent : Palette::text.withAlpha (0.16f));
-            g.fillRoundedRectangle (sw, 10.0f);
+            dz::fillRR (g, sw, 10.0f);
             const float d = 16.0f;
             if (on) { g.setColour (accent.withAlpha (0.35f)); g.fillEllipse (juce::Rectangle<float> (d + 8.0f, d + 8.0f).withCentre ({ sw.getRight() - d * 0.5f - 2.0f, sw.getCentreY() })); }
             g.setColour (on ? (Palette::light ? juce::Colours::white : Palette::bg) : Palette::text.withAlpha (0.8f));
@@ -681,7 +787,7 @@ public:
             // V3 : petit interrupteur (30 x 16), texte juste à côté
             const auto s3 = r.removeFromLeft (34.0f).withSizeKeepingCentre (30.0f, 16.0f);
             g.setColour (on ? accent : Palette::text.withAlpha (over ? 0.20f : 0.13f));
-            g.fillRoundedRectangle (s3, 8.0f);
+            dz::fillRR (g, s3, 8.0f);
             const float d3 = 12.0f;
             g.setColour (on ? (Palette::light ? juce::Colours::white : Palette::bg) : Palette::text.withAlpha (0.75f));
             g.fillEllipse (on ? s3.getRight() - d3 - 2.0f : s3.getX() + 2.0f, s3.getCentreY() - d3 * 0.5f, d3, d3);
@@ -697,9 +803,9 @@ public:
         const auto sw = r.removeFromLeft (44.0f).withSizeKeepingCentre (38.0f, 20.0f);
 
         g.setColour (on ? accent : (over ? Palette::panel2.brighter (0.1f) : Palette::panel2));
-        g.fillRoundedRectangle (sw, 10.0f);
+        dz::fillRR (g, sw, 10.0f);
         g.setColour (on ? accent.brighter (0.3f) : Palette::text.withAlpha (over ? 0.6f : 0.3f));
-        g.drawRoundedRectangle (sw, 10.0f, 1.0f);
+        dz::drawRR (g, sw, 10.0f, 1.0f);
 
         const float d  = 14.0f;
         const float kx = on ? sw.getRight() - d - 3.0f : sw.getX() + 3.0f;
@@ -719,6 +825,7 @@ public:
 
     void drawComboBox (juce::Graphics& g, int w, int h, bool down, int, int, int, int, juce::ComboBox& box) override
     {
+        if (design::on()) { drawComboD (g, w, h, down, box); return; }
         const auto r = juce::Rectangle<float> (0.0f, 0.0f, (float) w - 2.0f, (float) h - 2.0f).reduced (0.5f);
         const bool over = box.isMouseOver (true);
         const float rad = juce::jmin (7.0f, r.getHeight() * 0.3f);
@@ -728,11 +835,11 @@ public:
             const auto acc = Palette::blue;
             g.setGradientFill (juce::ColourGradient (Palette::text.withAlpha (over || down ? 0.13f : 0.09f), 0.0f, 0.0f,
                                                      Palette::text.withAlpha (over || down ? 0.07f : 0.04f), 0.0f, (float) h, false));
-            g.fillRoundedRectangle (r, 7.0f);
+            dz::fillRR (g, r, 7.0f);
             g.setColour (acc.withAlpha (over || down ? 0.95f : 0.6f));
-            g.fillRoundedRectangle (r.getX() + 3.0f, r.getY() + 6.0f, 3.0f, r.getHeight() - 12.0f, 1.5f);
+            dz::fillRR (g, r.getX() + 3.0f, r.getY() + 6.0f, 3.0f, r.getHeight() - 12.0f, 1.5f);
             g.setColour (over || down || box.hasKeyboardFocus (true) ? acc.withAlpha (0.7f) : Palette::text.withAlpha (0.08f));
-            g.drawRoundedRectangle (r.reduced (0.5f), 7.0f, 1.0f);
+            dz::drawRR (g, r.reduced (0.5f), 7.0f, 1.0f);
             auto pill = juce::Rectangle<float> ((float) w - 28.0f, (float) h * 0.5f - 10.0f, 20.0f, 20.0f);
             g.setColour (acc.withAlpha (over || down ? 0.30f : 0.14f));
             g.fillEllipse (pill);
@@ -746,14 +853,14 @@ public:
         // fond légèrement creusé (comme un champ), bordure qui s'allume au survol
         g.setGradientFill (juce::ColourGradient (Palette::panel2.darker (Palette::light ? 0.02f : 0.18f), 0.0f, 0.0f,
                                                  Palette::panel2.brighter (over ? 0.10f : 0.03f), 0.0f, (float) h, false));
-        g.fillRoundedRectangle (r, rad);
+        dz::fillRR (g, r, rad);
         g.setColour (down || box.hasKeyboardFocus (true) ? Palette::blue : (over ? Palette::text.withAlpha (0.7f) : Palette::text.withAlpha (0.3f)));
-        g.drawRoundedRectangle (r, rad, 1.0f);
+        dz::drawRR (g, r, rad, 1.0f);
 
         // bouton flèche : pastille de la couleur du thème à droite
         auto btn = juce::Rectangle<float> ((float) w - 26.0f, 3.0f, 20.0f, (float) h - 8.0f);
         g.setColour (Palette::blue.withAlpha (over || down ? 0.30f : 0.16f));
-        g.fillRoundedRectangle (btn, juce::jmin (6.0f, btn.getHeight() * 0.4f));
+        dz::fillRR (g, btn, juce::jmin (6.0f, btn.getHeight() * 0.4f));
         juce::Path arrow;
         const float ax = btn.getCentreX(), ay = btn.getCentreY() + (down ? 1.0f : 0.0f);
         arrow.startNewSubPath (ax - 4.0f, ay - 1.8f);
@@ -794,6 +901,7 @@ public:
 
     void drawButtonText (juce::Graphics& g, juce::TextButton& button, bool, bool) override
     {
+        if (design::on()) { drawButtonTextD (g, button); return; }
         const auto font = getTextButtonFont (button, button.getHeight());
         g.setFont (font);
         auto textCol = button.findColour (button.getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId)
@@ -869,14 +977,15 @@ public:
     // plus de liste « Windows » grise
     void drawPopupMenuBackground (juce::Graphics& g, int w, int h) override
     {
+        if (design::on()) { drawPopupBgD (g, w, h); return; }
         const auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (0.5f);
         g.setGradientFill (juce::ColourGradient (Palette::panel2, 0, 0, Palette::panel, 0, (float) h, false));
-        g.fillRoundedRectangle (r, 10.0f);
+        dz::fillRR (g, r, 10.0f);
         // liseré de couleur en haut (dégradé du thème)
         juce::ColourGradient top (Palette::blue, r.getX(), 0, Palette::pink, r.getRight(), 0, false);
         top.addColour (0.5, Palette::lavender);
         g.saveState();
-        juce::Path clip; clip.addRoundedRectangle (r, 10.0f);
+        juce::Path clip; dz::addRR (clip, r, 10.0f);
         g.reduceClipRegion (clip);
         g.setGradientFill (top);
         g.fillRect (r.withHeight (ui::flat() ? 4.0f : 3.0f));
@@ -894,13 +1003,14 @@ public:
         }
         g.restoreState();
         g.setColour (Palette::text.withAlpha (Palette::light ? 0.16f : 0.12f));
-        g.drawRoundedRectangle (r, 10.0f, 1.0f);
+        dz::drawRR (g, r, 10.0f, 1.0f);
     }
 
     void drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area, bool isSeparator, bool isActive, bool isHighlighted,
                             bool isTicked, bool hasSubMenu, const juce::String& text, const juce::String& shortcut,
                             const juce::Drawable* icon, const juce::Colour* textColour) override
     {
+        if (design::on()) { drawPopupItemD (g, area, isSeparator, isActive, isHighlighted, isTicked, hasSubMenu, text, shortcut, icon, textColour); return; }
         if (ui::flat() && ! isSeparator)
         {
             // V3 : élément survolé = pilule colorée avec barre à gauche ; coché = coche dessinée ; texte bien lisible
@@ -909,15 +1019,15 @@ public:
             if (isHighlighted && isActive)
             {
                 g.setGradientFill (juce::ColourGradient (Palette::blue.withAlpha (0.32f), r.getX(), 0, Palette::lavender.withAlpha (0.12f), r.getRight(), 0, false));
-                g.fillRoundedRectangle (r, 8.0f);
+                dz::fillRR (g, r, 8.0f);
                 g.setColour (Palette::blue);
-                g.fillRoundedRectangle (r.getX() + 2.0f, r.getY() + 7.0f, 3.0f, r.getHeight() - 14.0f, 1.5f);
+                dz::fillRR (g, r.getX() + 2.0f, r.getY() + 7.0f, 3.0f, r.getHeight() - 14.0f, 1.5f);
             }
             auto t = area.reduced (16, 0);
             auto box = juce::Rectangle<float> (16.0f, 16.0f).withCentre ({ (float) t.getX() + 7.0f, (float) t.getCentreY() });
             if (isTicked)
             {
-                g.setColour (Palette::mint); g.fillRoundedRectangle (box, 4.0f);
+                g.setColour (Palette::mint); dz::fillRR (g, box, 4.0f);
                 juce::Path ck; ck.startNewSubPath (box.getX() + 4.0f, box.getCentreY()); ck.lineTo (box.getX() + 7.0f, box.getBottom() - 4.0f); ck.lineTo (box.getRight() - 3.5f, box.getY() + 4.0f);
                 g.setColour (Palette::bg); g.strokePath (ck, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             }
@@ -961,7 +1071,7 @@ public:
         if (isHighlighted && isActive)
         {
             g.setGradientFill (juce::ColourGradient (Palette::blue.withAlpha (0.34f), r.getX(), 0, Palette::blue.withAlpha (0.10f), r.getRight(), 0, false));
-            g.fillRoundedRectangle (r, 7.0f);
+            dz::fillRR (g, r, 7.0f);
         }
         auto t = area.reduced (14, 0);
         // pastille à gauche : cochée = pleine, survolée = contour
@@ -998,6 +1108,7 @@ public:
 
     void drawPopupMenuSectionHeader (juce::Graphics& g, const juce::Rectangle<int>& area, const juce::String& name) override
     {
+        if (design::on()) { g.setColour (Palette::dim); g.setFont (uiFont (13.0f, juce::Font::bold)); g.drawFittedText (name, area.reduced (14, 0), juce::Justification::bottomLeft, 1); return; }
         // titre de rubrique : petites capitales de couleur + filet qui file jusqu au bord
         g.setColour (Palette::blue);
         g.setFont (uiFont (ui::flat() ? 12.5f : 11.5f, juce::Font::bold).withExtraKerningFactor (0.08f));
@@ -1019,15 +1130,15 @@ public:
     {
         auto thumb = vertical ? juce::Rectangle<int> (x, thumbStart, w, thumbSize) : juce::Rectangle<int> (thumbStart, y, thumbSize, h);
         g.setColour (Palette::text.withAlpha (over ? 0.35f : 0.18f));
-        g.fillRoundedRectangle (thumb.toFloat().reduced (2.0f), 3.0f);
+        dz::fillRR (g, thumb.toFloat().reduced (2.0f), 3.0f);
     }
 
     void drawTooltip (juce::Graphics& g, const juce::String& text, int w, int h) override
     {
         g.setColour (Palette::panel2);
-        g.fillRoundedRectangle (0, 0, (float) w, (float) h, 6.0f);
+        dz::fillRR (g, 0, 0, (float) w, (float) h, 6.0f);
         g.setColour (Palette::line);
-        g.drawRoundedRectangle (0.5f, 0.5f, (float) w - 1, (float) h - 1, 6.0f, 1.0f);
+        dz::drawRR (g, 0.5f, 0.5f, (float) w - 1, (float) h - 1, 6.0f, 1.0f);
         g.setColour (Palette::text);
         g.setFont (uiFont (13.5f));
         g.drawFittedText (text, juce::Rectangle<int> (8, 4, w - 16, h - 8), juce::Justification::centredLeft, 6);
@@ -1044,6 +1155,22 @@ public:
 };
 
 // Titre de section : sans le sous-titre (après « · ») et, en interface optimisée, en casse normale
+// minuscules qui gèrent aussi les accents et le cyrillique (towlower de Windows ne touche qu'à l'ASCII : « TONALITÉ » donnait « TonalitÉ »)
+inline juce::String lowerAll (const juce::String& s)
+{
+    juce::String out;
+    out.preallocateBytes (s.getNumBytesAsUTF8() + 8);
+    for (auto c : s)
+    {
+        if ((c >= 0xC0 && c <= 0xDE && c != 0xD7) || (c >= 0x410 && c <= 0x42F)) c += 0x20;   // À..Þ, А..Я
+        else if (c >= 0x400 && c <= 0x40F) c += 0x50;                                         // Ѐ..Џ (Ё…)
+        else if (c == 0x152 || c == 0x178) c = c == 0x152 ? 0x153 : 0xFF;                      // Œ, Ÿ
+        else c = juce::CharacterFunctions::toLowerCase (c);
+        out += juce::String::charToString (c);
+    }
+    return out;
+}
+
 inline juce::String headTitle (const juce::String& title)
 {
     juce::String t1 = title;
@@ -1051,9 +1178,9 @@ inline juce::String headTitle (const juce::String& title)
     {
         const int dot = t1.indexOf (juce::String::fromUTF8 (" \xc2\xb7 "));
         if (dot > 0) t1 = t1.substring (0, dot).trimEnd();
-        if (ui::sidebar() && t1 == t1.toUpperCase())
-            t1 = t1.substring (0, 1) + t1.substring (1).toLowerCase();
-        if (ui::sidebar())   // noms propres et sigles gardés (Variant, MIDI, VST, FL…)
+        if ((ui::sidebar() || design::on()) && t1 == t1.toUpperCase())
+            t1 = t1.substring (0, 1) + lowerAll (t1.substring (1));
+        if (ui::sidebar() || design::on())   // noms propres et sigles gardés (Variant, MIDI, VST, FL…)
         {
             juce::StringArray w; w.addTokens (t1, " ", "");
             for (auto& x : w)
@@ -1069,6 +1196,9 @@ inline juce::String headTitle (const juce::String& title)
 }
 inline juce::Font headFont()
 {
+    if (design::paper()) return juce::Font (juce::FontOptions ("Franklin Gothic Medium", 18.0f, juce::Font::plain));
+    if (design::orbit()) return uiFont (16.0f, juce::Font::bold);
+    if (design::on()) return uiFont (15.0f, juce::Font::bold);
     if (ui::flat()) return uiFont (12.5f, juce::Font::bold).withExtraKerningFactor (0.10f);
     return ui::level >= 2 ? uiFont (14.0f, juce::Font::bold) : uiFont (12.5f, juce::Font::bold).withExtraKerningFactor (0.08f);
 }
@@ -1077,11 +1207,45 @@ inline juce::Font headFont()
 inline void drawCard (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& title, juce::Colour accent)
 {
     const auto rf = r.toFloat();
+    if (design::on())
+    {
+        if (r.isEmpty()) return;
+        juce::ignoreUnused (accent);
+        if (design::orbit())
+        {
+            // D : carte pleine, bien arrondie, un filet discret (pas de verre ni de dégradé)
+            const float rr = 14.0f;
+            g.setColour (Palette::panel);
+            g.fillRoundedRectangle (rf, rr);
+            g.setColour (Palette::line.withAlpha (0.7f));
+            g.drawRoundedRectangle (rf.reduced (0.5f), rr, 1.0f);
+        }
+        else if (design::paper())
+        {
+            // mise en page « journal » : un fond blanc, un filet d'encre en haut, le titre dessous (pas de boîte)
+            g.setColour (Palette::panel);
+            g.fillRect (rf);
+            g.setColour (Palette::text);
+            g.fillRect (rf.withHeight (2.0f));
+        }
+        else
+        {
+            g.setColour (Palette::panel);
+            g.fillRoundedRectangle (rf, design::radius (4.0f));
+            if (design::console()) { g.setColour (Palette::line); g.drawRoundedRectangle (rf.reduced (0.5f), design::radius (4.0f), 1.0f); }
+        }
+        if (title.isEmpty()) return;
+        auto t = r.reduced (design::orbit() ? 18 : 14, 8).removeFromTop (design::paper() || design::orbit() ? 24 : 20);
+        g.setColour (design::studio() ? Palette::text.withAlpha (0.62f) : Palette::text);
+        g.setFont (headFont());
+        g.drawText (headTitle (title), t, juce::Justification::centredLeft, true);
+        return;
+    }
     if (ui::flat())
     {
         // V3 : panneau plat (pas de contour ni d'ombre), titre en petites capitales de la couleur de la section
         g.setColour (Palette::panel.withAlpha (0.9f));   // très léger voile : le fond animé se devine derrière
-        g.fillRoundedRectangle (rf, 6.0f);
+        dz::fillRR (g, rf, 6.0f);
         if (title.isEmpty()) return;
         auto t = r.reduced (12, 8).removeFromTop (18);
         g.setColour (accent.interpolatedWith (Palette::text, 0.15f));
@@ -1091,7 +1255,7 @@ inline void drawCard (juce::Graphics& g, juce::Rectangle<int> r, const juce::Str
     }
     const float rad = ui::level >= 2 ? 10.0f : 14.0f;
     juce::Path p;
-    p.addRoundedRectangle (rf, rad);
+    dz::addRR (p, rf, rad);
     if (ui::level < 2)   // interface optimisée : cartes plates (plus d'ombre), moins de bruit visuel
         juce::DropShadow (juce::Colours::black.withAlpha (Palette::light ? 0.06f : 0.30f), 14, { 0, 4 }).drawForPath (g, p);
     g.setColour (Palette::panel);
@@ -1105,7 +1269,7 @@ inline void drawCard (juce::Graphics& g, juce::Rectangle<int> r, const juce::Str
     auto t = r.reduced (16, 10).removeFromTop (20);
     g.setColour (accent);
     if (ui::level >= 2) g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ (float) t.getX() + 3.0f, (float) t.getCentreY() }));
-    else g.fillRoundedRectangle (juce::Rectangle<float> (4.0f, 14.0f).withCentre ({ (float) t.getX() + 2.0f, (float) t.getCentreY() }), 2.0f);
+    else dz::fillRR (g, juce::Rectangle<float> (4.0f, 14.0f).withCentre ({ (float) t.getX() + 2.0f, (float) t.getCentreY() }), 2.0f);
     g.setColour (Palette::text.withAlpha (ui::level >= 2 ? 0.88f : (ui::v1() ? 0.85f : 0.65f)));   // V1 : titres plus contrastés
     g.setFont (ui::level >= 2 ? uiFont (14.0f, juce::Font::bold) : uiFont (12.5f, juce::Font::bold).withExtraKerningFactor (0.08f));
     g.drawText (t1, t.withTrimmedLeft (12).toFloat() + Vibe::offsetFor (nullptr, (float) (r.getX() + r.getY() * 3) * 0.1f), juce::Justification::centredLeft, true);

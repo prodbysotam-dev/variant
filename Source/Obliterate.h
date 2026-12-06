@@ -30,9 +30,9 @@ public:
         const float pulse = 0.5f + 0.5f * std::sin (t * 18.0f);
         g.setColour (armed ? juce::Colour (0xffff3b3b).withAlpha (0.35f + 0.4f * pulse)
                            : (isMouseOver() ? Palette::panel2.brighter (0.1f) : Palette::panel2));
-        g.fillRoundedRectangle (b, 8.0f);
+        dz::fillRR (g, b, 8.0f);
         g.setColour (armed ? juce::Colour (0xffff3b3b) : Palette::line);
-        g.drawRoundedRectangle (b, 8.0f, 1.0f);
+        dz::drawRR (g, b, 8.0f, 1.0f);
 
         // bombe 9x9 pixels
         static const char* bomb[] = {

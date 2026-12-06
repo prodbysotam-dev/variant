@@ -4,11 +4,13 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
 
-project (Variant VERSION 3.29.0)
+project (Variant VERSION 3.30.0)
 
 # version publique (celle qu on envoie aux gens) : sans les outils du créateur (statistiques, bannir, messages)
 option(VARIANT_PUBLIC "Version publique sans outils createur" OFF)
 set(VARIANT_UI_LEVEL 3 CACHE STRING "Interface : 1 un peu optimisee, 2 optimisee, 3 ultra optimisee")
+# direction de design (refonte) : 0 interface actuelle, 1 Console, 2 Papier, 3 Studio
+set(VARIANT_DESIGN 0 CACHE STRING "Design : 0 actuel, 1 Console, 2 Papier, 3 Studio, 4 Orbite")
 # nom / code du plugin principal : permet d'installer plusieurs versions cote a cote (Variant 1, Variant 2...)
 set(VARIANT_NAME "Variant" CACHE STRING "Nom du plugin principal")
 set(VARIANT_CODE "Vos1" CACHE STRING "Code plugin (4 lettres, unique par version)")
@@ -55,12 +57,14 @@ juce_add_plugin(Variant
 target_sources(Variant PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
-    Source/WheelHook.cpp)
+    Source/WheelHook.cpp
+    Source/MediaConvert.cpp)
 
 target_compile_definitions(Variant PUBLIC
     JUCE_WEB_BROWSER=0
     VARIANT_PUBLIC=$<BOOL:${VARIANT_PUBLIC}>
     VARIANT_UI_LEVEL=${VARIANT_UI_LEVEL}
+    VARIANT_DESIGN=${VARIANT_DESIGN}
     JUCE_PLUGINHOST_VST3=1
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
@@ -109,9 +113,9 @@ function(variant_single_fx target product code type)
         VST3_CATEGORIES             Fx
         BUNDLE_ID                   com.variantaudio.${code}
         FORMATS                     ${VARIANT_FX_FORMATS})
-    target_sources(${target} PRIVATE Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/WheelHook.cpp)
+    target_sources(${target} PRIVATE Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/WheelHook.cpp Source/MediaConvert.cpp)
     target_compile_definitions(${target} PUBLIC
-        VARIANT_FX_ONLY=1 VARIANT_SINGLE_FX=${type} VARIANT_PUBLIC=$<BOOL:${VARIANT_PUBLIC}> VARIANT_UI_LEVEL=${VARIANT_UI_LEVEL}
+        VARIANT_FX_ONLY=1 VARIANT_SINGLE_FX=${type} VARIANT_PUBLIC=$<BOOL:${VARIANT_PUBLIC}> VARIANT_UI_LEVEL=${VARIANT_UI_LEVEL} VARIANT_DESIGN=${VARIANT_DESIGN}
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_USE_MP3AUDIOFORMAT=1)
     if(MSVC)
         target_compile_options(${target} PRIVATE /utf-8 /MP)
@@ -142,6 +146,32 @@ variant_single_fx(VChroma     "Variant Prisme"     Vchm 18)
 variant_single_fx(VNappe      "Variant Nappe"      Vnap 19)
 variant_single_fx(VLiquide    "Variant Wobble"     Vliq 20)
 variant_single_fx(VBruit      "Variant Bruit"      Vbrt 21)
+
+# Variant Partout : écoute ton mix comme sur un téléphone, en voiture, en club, en concert… (plugin d'effet séparé)
+juce_add_plugin(VariantPartout
+    COMPANY_NAME                "Variant Audio"
+    PRODUCT_NAME                "Variant Partout"
+    IS_SYNTH                    FALSE
+    NEEDS_MIDI_INPUT            FALSE
+    NEEDS_MIDI_OUTPUT           FALSE
+    IS_MIDI_EFFECT              FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    COPY_PLUGIN_AFTER_BUILD     FALSE
+    PLUGIN_MANUFACTURER_CODE    Vrnt
+    PLUGIN_CODE                 Vptt
+    VST3_CATEGORIES             Fx Analyzer
+    BUNDLE_ID                   com.variantaudio.Vptt
+    FORMATS                     ${VARIANT_FX_FORMATS} Standalone)
+target_sources(VariantPartout PRIVATE Source/Partout/PartoutPlugin.cpp)
+target_compile_definitions(VariantPartout PUBLIC
+    VARIANT_PUBLIC=$<BOOL:${VARIANT_PUBLIC}> VARIANT_UI_LEVEL=${VARIANT_UI_LEVEL}
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+if(MSVC)
+    target_compile_options(VariantPartout PRIVATE /utf-8 /MP)
+endif()
+target_link_libraries(VariantPartout
+    PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
+    PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
 
 # Installateur Windows : « Installer Variant.exe » (les plugins sont collés à la fin par tools/make_installer.ps1)
 if(WIN32)

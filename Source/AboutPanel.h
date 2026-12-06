@@ -30,9 +30,9 @@ namespace about
         if (i == 0)   // Instagram : carré arrondi dégradé, objectif, point
         {
             g.setGradientFill (juce::ColourGradient (juce::Colour (0xfffeda75), r.getX(), r.getBottom(), juce::Colour (0xffd62976), r.getRight(), r.getY(), false));
-            g.fillRoundedRectangle (r, r.getWidth() * 0.28f);
+            dz::fillRR (g, r, r.getWidth() * 0.28f);
             g.setColour (juce::Colours::white);
-            g.drawRoundedRectangle (r.reduced (r.getWidth() * 0.2f), r.getWidth() * 0.18f, 1.6f);
+            dz::drawRR (g, r.reduced (r.getWidth() * 0.2f), r.getWidth() * 0.18f, 1.6f);
             g.drawEllipse (r.reduced (r.getWidth() * 0.34f), 1.6f);
             g.fillEllipse (r.getRight() - r.getWidth() * 0.33f, r.getY() + r.getHeight() * 0.25f, 2.6f, 2.6f);
         }
@@ -88,9 +88,9 @@ public:
         auto r = getLocalBounds().toFloat().reduced (1.0f);
         juce::DropShadow (juce::Colours::black.withAlpha (0.45f), 18, { 0, 6 }).drawForRectangle (g, getLocalBounds().reduced (8));
         g.setColour (Palette::panel);
-        g.fillRoundedRectangle (r, 10.0f);
+        dz::fillRR (g, r, 10.0f);
         g.setGradientFill (juce::ColourGradient (Palette::blue, r.getX(), r.getY(), Palette::pink, r.getRight(), r.getBottom(), false));
-        g.drawRoundedRectangle (r.reduced (0.5f), 10.0f, 1.5f);
+        dz::drawRR (g, r.reduced (0.5f), 10.0f, 1.5f);
 
         // le nom en grand, aux couleurs du thème
         auto top = r.reduced (18.0f, 14.0f).removeFromTop (44.0f);
@@ -114,7 +114,7 @@ public:
         for (int i = 0; i < 3; ++i)
         {
             const auto row = rowRect (i);
-            if (i == hover) { g.setColour (Palette::text.withAlpha (0.08f)); g.fillRoundedRectangle (row, 7.0f); }
+            if (i == hover) { g.setColour (Palette::text.withAlpha (0.08f)); dz::fillRR (g, row, 7.0f); }
             about::drawIcon (g, i, row.withWidth (row.getHeight()).reduced (6.0f).translated (6.0f, 0.0f));
             auto t = row.withTrimmedLeft (row.getHeight() + 14.0f);
             g.setColour (Palette::text);

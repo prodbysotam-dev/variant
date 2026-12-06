@@ -397,9 +397,9 @@ namespace telemetry
             g.fillAll (juce::Colour (0xf5101014));
             auto c = getLocalBounds().withSizeKeepingCentre (juce::jmin (560, getWidth() - 40), 240);
             g.setColour (juce::Colour (0xff1c1c22));
-            g.fillRoundedRectangle (c.toFloat(), 14.0f);
+            dz::fillRR (g, c.toFloat(), 14.0f);
             g.setColour (juce::Colour (0xffff8a8a).withAlpha (0.7f));
-            g.drawRoundedRectangle (c.toFloat().reduced (0.5f), 14.0f, 1.2f);
+            dz::drawRR (g, c.toFloat().reduced (0.5f), 14.0f, 1.2f);
             auto r = c.reduced (28, 24);
             g.setColour (juce::Colours::white);
             g.setFont (juce::Font (juce::FontOptions (22.0f, juce::Font::bold)));
@@ -455,9 +455,9 @@ namespace telemetry
             g.fillAll (juce::Colour (0xf0101014));
             auto c = card();
             g.setColour (juce::Colour (0xff1c1c22));
-            g.fillRoundedRectangle (c.toFloat(), 14.0f);
+            dz::fillRR (g, c.toFloat(), 14.0f);
             g.setColour (juce::Colour (0xff9d8df1).withAlpha (0.6f));
-            g.drawRoundedRectangle (c.toFloat().reduced (0.5f), 14.0f, 1.2f);
+            dz::drawRR (g, c.toFloat().reduced (0.5f), 14.0f, 1.2f);
             auto r = c.reduced (28, 22);
             g.setColour (juce::Colours::white);
             g.setFont (juce::Font (juce::FontOptions (22.0f, juce::Font::bold)));
@@ -607,9 +607,9 @@ namespace telemetry
             g.fillAll (juce::Colour (0xd8101014));
             const auto c = card();
             g.setColour (juce::Colour (0xff1c1c22));
-            g.fillRoundedRectangle (c.toFloat(), 14.0f);
+            dz::fillRR (g, c.toFloat(), 14.0f);
             g.setColour (juce::Colour (0xff9d8df1).withAlpha (0.6f));
-            g.drawRoundedRectangle (c.toFloat().reduced (0.5f), 14.0f, 1.2f);
+            dz::drawRR (g, c.toFloat().reduced (0.5f), 14.0f, 1.2f);
             auto r = c.reduced (22, 16);
             g.setColour (juce::Colours::white);
             g.setFont (juce::Font (juce::FontOptions (17.0f, juce::Font::bold)));
@@ -702,24 +702,135 @@ namespace telemetry
         std::unique_ptr<Sender> sender;
     };
 
-    // Écran du créateur : Réglages > Statistiques de Variant
+    // Écran du créateur : Réglages > Statistiques de Variant (onglets Statistiques / Bugs signalés / Mises à jour)
    #if VARIANT_PUBLIC
     // version publique : l écran du créateur n existe pas (rien à ouvrir, aucun code d administration)
-    class StatsPanel : public juce::Component { public: void open() {} };
+    class StatsPanel : public juce::Component { public: void open() {} juce::Component* updatesPane = nullptr; };
    #else
+    // la liste des bugs signalés : une carte par signalement (le plus récent en haut, les réglés à la fin)
+    class BugList : public juce::Component
+    {
+    public:
+        std::function<void (int id, bool done)> onToggle;
+        bool showDone = false;
+
+        void setReports (const juce::var& arr)
+        {
+            cards.clear();
+            removeAllChildren();
+            if (auto* a = arr.getArray())
+                for (auto& row : *a)
+                {
+                    const bool done = (int) row["done"] != 0;
+                    if (done && ! showDone) continue;
+                    auto c = std::make_unique<Card>();
+                    c->id = (int) row["id"];
+                    c->done = done;
+                    c->head = "#" + row["id"].toString() + "   @" + row["handle"].toString();
+                    c->meta = "v" + row["version"].toString() + juce::String::fromUTF8 ("  ·  ") + when ((juce::int64) row["at"])
+                              + juce::String::fromUTF8 ("  ·  ") + row["os"].toString() + juce::String::fromUTF8 ("  ·  ") + row["host"].toString()
+                              + (row["lang"].toString().isNotEmpty() ? juce::String::fromUTF8 ("  ·  ") + row["lang"].toString() : juce::String());
+                    c->text = row["text"].toString().trim();
+                    c->toggle.setButtonText (done ? juce::String::fromUTF8 ("Rouvrir") : juce::String::fromUTF8 ("\xe2\x9c\x93 Réglé"));
+                    c->toggle.setColour (juce::TextButton::buttonColourId, done ? juce::Colour (0xff3a3a44) : juce::Colour (0xff2f8f5f).withAlpha (0.7f));
+                    c->toggle.onClick = [this, id = c->id, done] { if (onToggle) onToggle (id, ! done); };
+                    c->copy.onClick = [cc = c.get()] { juce::SystemClipboard::copyTextToClipboard (cc->head + "\n" + cc->meta + "\n\n" + cc->text); };
+                    c->copy.setTooltip (juce::String::fromUTF8 ("Copie le signalement (pour le coller dans une conversation)"));
+                    addAndMakeVisible (c->toggle);
+                    addAndMakeVisible (c->copy);
+                    cards.push_back (std::move (c));
+                }
+            layout (getWidth());
+        }
+
+        int layout (int width)
+        {
+            int y = 0;
+            for (auto& c : cards)
+            {
+                juce::AttributedString as;
+                as.append (c->text, juce::Font (juce::FontOptions (14.0f)), juce::Colours::white);
+                juce::TextLayout tl;
+                tl.createLayout (as, (float) juce::jmax (100, width - 40));
+                const int h = 70 + (int) std::ceil (tl.getHeight());
+                c->bounds = { 0, y, width, h };
+                c->toggle.setBounds (width - 112, y + 12, 100, 28);
+                c->copy.setBounds (width - 188, y + 12, 70, 28);
+                y += h + 10;
+            }
+            if (cards.empty()) y = 120;
+            setSize (width, y);
+            return y;
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            if (cards.empty())
+            {
+                g.setColour (juce::Colours::white.withAlpha (0.5f));
+                g.setFont (juce::Font (juce::FontOptions (15.0f)));
+                g.drawText (showDone ? juce::String::fromUTF8 ("Aucun signalement pour l'instant.") : juce::String::fromUTF8 ("Aucun bug à régler. Tout est propre."),
+                            getLocalBounds().withHeight (80), juce::Justification::centred);
+                return;
+            }
+            for (auto& c : cards)
+            {
+                auto r = c->bounds.toFloat();
+                g.setColour (c->done ? juce::Colour (0xff1f1f25) : juce::Colour (0xff26262e));
+                dz::fillRR (g, r, 10.0f);
+                if (! c->done) { g.setColour (juce::Colour (0xffe0a84d)); g.fillRoundedRectangle (r.getX(), r.getY() + 10.0f, 3.0f, r.getHeight() - 20.0f, 1.5f); }
+                auto t = c->bounds.reduced (18, 12);
+                t.removeFromRight (200);
+                g.setColour (juce::Colours::white.withAlpha (c->done ? 0.5f : 1.0f));
+                g.setFont (juce::Font (juce::FontOptions (15.0f, juce::Font::bold)));
+                g.drawText (c->head + (c->done ? juce::String::fromUTF8 ("   (réglé)") : juce::String()), t.removeFromTop (20), juce::Justification::centredLeft, true);
+                g.setColour (juce::Colours::white.withAlpha (0.5f));
+                g.setFont (juce::Font (juce::FontOptions (12.5f)));
+                g.drawText (c->meta, t.removeFromTop (18), juce::Justification::centredLeft, true);
+                juce::AttributedString as;
+                as.append (c->text, juce::Font (juce::FontOptions (14.0f)), juce::Colours::white.withAlpha (c->done ? 0.5f : 0.9f));
+                juce::TextLayout tl;
+                tl.createLayout (as, (float) c->bounds.getWidth() - 40.0f);
+                tl.draw (g, c->bounds.reduced (18, 0).withTrimmedTop (58).toFloat());
+            }
+        }
+
+    private:
+        struct Card
+        {
+            int id = 0;
+            bool done = false;
+            juce::String head, meta, text;
+            juce::Rectangle<int> bounds;
+            juce::TextButton toggle, copy { "Copier" };
+        };
+        std::vector<std::unique_ptr<Card>> cards;
+        static juce::String when (juce::int64 ms) { return ms <= 0 ? juce::String ("-") : juce::Time (ms).formatted ("%d/%m %H:%M"); }
+    };
+
     class StatsPanel : public juce::Component, private juce::Timer
     {
     public:
+        juce::Component* updatesPane = nullptr;   // onglet « Mises à jour » (updater::PublishPane, donné par l'éditeur)
+
         StatsPanel()
         {
-            for (auto* b : { &refresh, &close, &changeKey, &saveKey, &reportsBtn, &doneBtn }) addAndMakeVisible (b);
-            addAndMakeVisible (doneField);
-            doneField.setInputRestrictions (8, "0123456789");
-            doneField.setTextToShowWhenEmpty (juce::String::fromUTF8 ("N°"), juce::Colours::grey);
-            doneBtn.setTooltip (juce::String::fromUTF8 ("Tape le numéro d'un signalement puis « Marquer réglé » : il passe en bas de la liste. Reclique pour le rouvrir."));
-            reportsBtn.setColour (juce::TextButton::buttonColourId, juce::Colour (0xffe0a84d).withAlpha (0.55f));
-            reportsBtn.onClick = [this] { showReports = ! showReports; render(); resized(); };
-            doneBtn.onClick = [this] { doneAction(); };
+            for (auto* b : { &refresh, &close, &changeKey, &saveKey, &tabStats, &tabBugs, &tabUpd, &showDoneBtn }) addAndMakeVisible (b);
+            for (auto* t : { &tabStats, &tabBugs, &tabUpd })
+            {
+                t->setClickingTogglesState (false);
+                t->setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff9d8df1).withAlpha (0.75f));
+            }
+            tabStats.onClick = [this] { setTab (0); };
+            tabBugs.onClick = [this] { setTab (1); };
+            tabUpd.onClick = [this] { setTab (2); };
+            showDoneBtn.setClickingTogglesState (true);
+            showDoneBtn.onClick = [this] { bugs.showDone = showDoneBtn.getToggleState(); bugs.setReports (data["reports"]); resized(); };
+            addChildComponent (bugView);
+            bugView.setViewedComponent (&bugs, false);
+            bugView.setScrollBarsShown (true, false);
+            bugs.onToggle = [this] (int id, bool done) { reportAction (id, done); };
+
             addAndMakeVisible (keyField);
             addAndMakeVisible (list);
             keyField.setPasswordCharacter ((juce::juce_wchar) 0x2022);
@@ -730,7 +841,7 @@ namespace telemetry
             list.setCaretVisible (false);
             list.setScrollbarsShown (true);
             list.setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 13.0f, juce::Font::plain)));
-            refresh.onClick = [this] { fetch(); };
+            refresh.onClick = [this] { failures = 0; fetch(); };
             close.onClick = [this] { setVisible (false); };
             changeKey.onClick = [this] { dataFile ("stats.key").deleteFile(); ownerPcFlag() = false; updateMode(); };
             saveKey.onClick = [this] { storeKey(); };
@@ -772,10 +883,12 @@ namespace telemetry
         void open()
         {
             if (! ownerTools()) return;   // version publique : pas d écran créateur
+            if (updatesPane != nullptr && updatesPane->getParentComponent() != this) addChildComponent (updatesPane);
             setVisible (true);
             toFront (true);
             updateMode();
         }
+        void openTab (int t) { open(); setTab (t); }
 
         void visibilityChanged() override { if (! isVisible()) stopTimer(); }
 
@@ -784,25 +897,24 @@ namespace telemetry
             g.fillAll (juce::Colour (0xf0101014));
             auto c = card();
             g.setColour (juce::Colour (0xff1c1c22));
-            g.fillRoundedRectangle (c.toFloat(), 14.0f);
+            dz::fillRR (g, c.toFloat(), 14.0f);
             g.setColour (juce::Colour (0xff9d8df1).withAlpha (0.6f));
-            g.drawRoundedRectangle (c.toFloat().reduced (0.5f), 14.0f, 1.2f);
-            auto r = c.reduced (22, 16);
+            dz::drawRR (g, c.toFloat().reduced (0.5f), 14.0f, 1.2f);
             g.setColour (juce::Colours::white);
             g.setFont (juce::Font (juce::FontOptions (17.0f, juce::Font::bold)));
-            g.drawText (juce::String::fromUTF8 ("STATISTIQUES DE VARIANT"), r.removeFromTop (28), juce::Justification::centredLeft);
-            g.setColour (juce::Colours::white.withAlpha (0.6f));
+            g.drawText (juce::String::fromUTF8 ("VARIANT · CRÉATEUR"), titleArea, juce::Justification::centredLeft);
+            g.setColour (offline ? juce::Colour (0xffe0a84d) : juce::Colours::white.withAlpha (0.6f));
             g.setFont (juce::Font (juce::FontOptions (13.0f)));
             g.drawText (status, statusArea, juce::Justification::centredLeft, true);
 
-            if (! hasKey()) return;
+            if (! hasKey() || tab != 0) return;
             // les gros chiffres
             static const char* labels[] = { "Installations", "En ce moment", "Actifs aujourd'hui", "Nouveaux aujourd'hui", "Actifs 7 jours", "@ différents" };
             for (int i = 0; i < 6; ++i)
             {
                 auto box = tiles[(size_t) i];
                 g.setColour (juce::Colour (0xff26262e));
-                g.fillRoundedRectangle (box.toFloat(), 10.0f);
+                dz::fillRR (g, box.toFloat(), 10.0f);
                 g.setColour (i == 1 ? juce::Colour (0xff7ee0a8) : juce::Colours::white);
                 g.setFont (juce::Font (juce::FontOptions (26.0f, juce::Font::bold)));
                 g.drawText (numbers[(size_t) i], box.withTrimmedBottom (22), juce::Justification::centred);
@@ -815,63 +927,74 @@ namespace telemetry
         void resized() override
         {
             auto r = card().reduced (22, 16);
-            auto top = r.removeFromTop (28);
-            close.setBounds (top.removeFromRight (80));
-            top.removeFromRight (8);
-            refresh.setBounds (top.removeFromRight (100));
-            top.removeFromRight (8);
-            changeKey.setBounds (top.removeFromRight (110));
-            top.removeFromRight (8);
-            reportsBtn.setBounds (top.removeFromRight (140));
+            auto top = r.removeFromTop (30);
+            close.setBounds (top.removeFromRight (80)); top.removeFromRight (8);
+            refresh.setBounds (top.removeFromRight (100)); top.removeFromRight (8);
+            changeKey.setBounds (top.removeFromRight (120)); top.removeFromRight (16);
+            titleArea = top.removeFromLeft (220);
+            // onglets
+            tabUpd.setBounds (top.removeFromRight (130)); top.removeFromRight (4);
+            tabBugs.setBounds (top.removeFromRight (160)); top.removeFromRight (4);
+            tabStats.setBounds (top.removeFromRight (120));
             r.removeFromTop (6);
             statusArea = r.removeFromTop (20);
             r.removeFromTop (8);
-            if (! hasKey())
+
+            const bool k = hasKey();
+            auto showIf = [] (bool v, std::initializer_list<juce::Component*> cs) { for (auto* c : cs) c->setVisible (v); };
+            const bool st = k && tab == 0, bg = k && tab == 1, up = k && tab == 2;
+            showIf (st, { &list, &blockField, &blockBtn, &unblockBtn, &releaseBtn, &banPcBtn, &banIpBtn, &unbanBtn, &msgTarget, &msgText, &msgBtn });
+            showIf (bg, { &bugView, &showDoneBtn });
+            showIf (k, { &tabStats, &tabBugs, &tabUpd, &refresh, &changeKey });
+            if (updatesPane != nullptr) updatesPane->setVisible (up);
+            tabStats.setToggleState (tab == 0, juce::dontSendNotification);
+            tabBugs.setToggleState (tab == 1, juce::dontSendNotification);
+            tabUpd.setToggleState (tab == 2, juce::dontSendNotification);
+
+            if (! k)
             {
-                auto k = r.removeFromTop (36);
-                saveKey.setBounds (k.removeFromRight (110));
-                k.removeFromRight (8);
-                keyField.setBounds (k);
+                auto kr = r.removeFromTop (36);
+                saveKey.setBounds (kr.removeFromRight (110));
+                kr.removeFromRight (8);
+                keyField.setBounds (kr);
                 return;
             }
+            if (tab == 1)
+            {
+                auto f = r.removeFromTop (30);
+                showDoneBtn.setBounds (f.removeFromLeft (200));
+                r.removeFromTop (8);
+                bugView.setBounds (r);
+                bugs.layout (r.getWidth() - bugView.getScrollBarThickness() - 4);
+                return;
+            }
+            if (tab == 2) { if (updatesPane != nullptr) updatesPane->setBounds (r); return; }
+
             auto row = r.removeFromTop (78);
             const int w = (row.getWidth() - 5 * 8) / 6;
             for (int i = 0; i < 6; ++i) { tiles[(size_t) i] = row.removeFromLeft (w); row.removeFromLeft (8); }
             r.removeFromTop (10);
             auto b = r.removeFromTop (32);
-            releaseBtn.setBounds (b.removeFromRight (120));
-            b.removeFromRight (8);
-            unblockBtn.setBounds (b.removeFromRight (120));
-            b.removeFromRight (8);
-            blockBtn.setBounds (b.removeFromRight (120));
-            b.removeFromRight (8);
+            releaseBtn.setBounds (b.removeFromRight (120)); b.removeFromRight (8);
+            unblockBtn.setBounds (b.removeFromRight (120)); b.removeFromRight (8);
+            blockBtn.setBounds (b.removeFromRight (120)); b.removeFromRight (8);
             blockField.setBounds (b.removeFromLeft (juce::jmin (300, b.getWidth())));
             r.removeFromTop (10);
-            {
-                auto b2 = r.removeFromTop (32);
-                unbanBtn.setBounds (b2.removeFromRight (120)); b2.removeFromRight (8);
-                banIpBtn.setBounds (b2.removeFromRight (130)); b2.removeFromRight (8);
-                banPcBtn.setBounds (b2.removeFromRight (130));
-                r.removeFromTop (8);
-                auto m = r.removeFromTop (32);
-                msgBtn.setBounds (m.removeFromRight (150)); m.removeFromRight (8);
-                msgTarget.setBounds (m.removeFromLeft (190)); m.removeFromLeft (8);
-                msgText.setBounds (m);
-                r.removeFromTop (10);
-            }
-            if (showReports)
-            {
-                auto d = r.removeFromTop (30);
-                doneBtn.setBounds (d.removeFromRight (150)); d.removeFromRight (8);
-                doneField.setBounds (d.removeFromRight (90));
-                r.removeFromTop (8);
-            }
-            doneBtn.setVisible (showReports && hasKey()); doneField.setVisible (showReports && hasKey());
+            auto b2 = r.removeFromTop (32);
+            unbanBtn.setBounds (b2.removeFromRight (120)); b2.removeFromRight (8);
+            banIpBtn.setBounds (b2.removeFromRight (130)); b2.removeFromRight (8);
+            banPcBtn.setBounds (b2.removeFromRight (130));
+            r.removeFromTop (8);
+            auto m = r.removeFromTop (32);
+            msgBtn.setBounds (m.removeFromRight (150)); m.removeFromRight (8);
+            msgTarget.setBounds (m.removeFromLeft (190)); m.removeFromLeft (8);
+            msgText.setBounds (m);
+            r.removeFromTop (10);
             list.setBounds (r);
         }
 
     private:
-        // requête du créateur en arrière-plan (lecture des stats, ou désactivation / réactivation d'un @)
+        // requête du créateur en arrière-plan (lecture des stats, ou une action)
         struct Fetcher : juce::Thread
         {
             juce::Component::SafePointer<StatsPanel> owner;
@@ -888,7 +1011,7 @@ namespace telemetry
                 juce::URL u (url + path);
                 juce::String headers = "X-Owner-Key: " + key;
                 if (postBody.isNotEmpty()) { u = u.withPOSTData (postBody); headers << "\r\nContent-Type: application/json"; }
-                const auto body = req.run (u, headers, status);
+                const auto body = req.run (u, headers, status, 20000);   // le serveur peut mettre quelques secondes à se réveiller
                 if (threadShouldExit()) return;
                 const bool act = isAction;
                 juce::MessageManager::callAsync ([o = owner, body, status, act]
@@ -899,16 +1022,30 @@ namespace telemetry
             }
         };
 
+        void setTab (int t)
+        {
+            tab = t;
+            if (t == 1) bugs.setReports (data["reports"]);
+            resized();
+            repaint();
+        }
+
+        void startAction (const juce::String& path, juce::DynamicObject* o, const juce::String& what)
+        {
+            status = what;
+            offline = false;
+            repaint();
+            action = std::make_unique<Fetcher> (this, serverUrl(), key(), path, juce::JSON::toString (juce::var (o), true), true);
+        }
+
         void blockAction (bool block)
         {
             const auto h = cleanHandle (blockField.getText());
-            if (h.isEmpty() || serverUrl().isEmpty() || ! hasKey()) return;
+            if (h.isEmpty() || serverUrl().isEmpty() || ! hasKey()) { status = juce::String::fromUTF8 ("Tape d'abord le @ dans le champ « @ Instagram »."); repaint(); return; }
             auto* o = new juce::DynamicObject();
             o->setProperty ("handle", h);
             o->setProperty ("blocked", block);
-            status = (block ? juce::String::fromUTF8 ("Désactivation de @") : juce::String::fromUTF8 ("Réactivation de @")) + h + juce::String::fromUTF8 ("…");
-            repaint();
-            action = std::make_unique<Fetcher> (this, serverUrl(), key(), "/v1/block", juce::JSON::toString (juce::var (o), true), true);
+            startAction ("/v1/block", o, (block ? juce::String::fromUTF8 ("Désactivation de @") : juce::String::fromUTF8 ("Réactivation de @")) + h + juce::String::fromUTF8 ("…"));
         }
 
         void banAction (bool ban, bool withIp)
@@ -919,9 +1056,7 @@ namespace telemetry
             o->setProperty ("handle", h);
             o->setProperty ("banned", ban);
             o->setProperty ("ip", withIp);
-            status = (ban ? juce::String::fromUTF8 ("Bannissement des PC de @") : juce::String::fromUTF8 ("Débannissement de @")) + h + juce::String::fromUTF8 ("…");
-            repaint();
-            action = std::make_unique<Fetcher> (this, serverUrl(), key(), "/v1/ban", juce::JSON::toString (juce::var (o), true), true);
+            startAction ("/v1/ban", o, (ban ? juce::String::fromUTF8 ("Bannissement des PC de @") : juce::String::fromUTF8 ("Débannissement de @")) + h + juce::String::fromUTF8 ("…"));
         }
 
         void messageAction()
@@ -931,20 +1066,30 @@ namespace telemetry
             auto* o = new juce::DynamicObject();
             o->setProperty ("target", cleanHandle (msgTarget.getText()));
             o->setProperty ("text", text);
-            status = juce::String::fromUTF8 ("Envoi du message…");
-            repaint();
-            action = std::make_unique<Fetcher> (this, serverUrl(), key(), "/v1/message", juce::JSON::toString (juce::var (o), true), true);
+            startAction ("/v1/message", o, juce::String::fromUTF8 ("Envoi du message…"));
         }
 
         void releaseAction()
         {
             const auto h = cleanHandle (blockField.getText());
-            if (h.isEmpty() || serverUrl().isEmpty() || ! hasKey()) return;
+            if (h.isEmpty() || serverUrl().isEmpty() || ! hasKey()) { status = juce::String::fromUTF8 ("Tape d'abord le @ dans le champ « @ Instagram »."); repaint(); return; }
             auto* o = new juce::DynamicObject();
             o->setProperty ("handle", h);
-            status = juce::String::fromUTF8 ("Libération de @") + h + juce::String::fromUTF8 ("…");
-            repaint();
-            action = std::make_unique<Fetcher> (this, serverUrl(), key(), "/v1/release", juce::JSON::toString (juce::var (o), true), true);
+            startAction ("/v1/release", o, juce::String::fromUTF8 ("Libération de @") + h + juce::String::fromUTF8 ("…"));
+        }
+
+        void reportAction (int id, bool done)
+        {
+            if (serverUrl().isEmpty() || ! hasKey()) return;
+            // affiché tout de suite (le serveur confirme derrière)
+            if (auto* arr = data["reports"].getArray())
+                for (auto& row : *arr) if ((int) row["id"] == id) if (auto* obj = row.getDynamicObject()) obj->setProperty ("done", done ? 1 : 0);
+            bugs.setReports (data["reports"]);
+            updateTabs();
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("id", id);
+            o->setProperty ("done", done);
+            startAction ("/v1/report-done", o, juce::String::fromUTF8 ("Mise à jour du signalement #") + juce::String (id) + juce::String::fromUTF8 ("…"));
         }
 
         void actionDone (const juce::String& body, int httpStatus)
@@ -952,23 +1097,17 @@ namespace telemetry
             const auto v = juce::JSON::parse (body);
             if (httpStatus == 403) status = juce::String::fromUTF8 ("Clé refusée : clique « Changer la clé » et retape-la.");
             else if (httpStatus != 200 || ! v.isObject())
-                status = juce::String::fromUTF8 ("Pas pu joindre le serveur : rien n'a changé. Réessaie dans un instant.");
+                status = juce::String::fromUTF8 ("Pas pu joindre le serveur") + (httpStatus > 0 ? " (code " + juce::String (httpStatus) + ")" : juce::String())
+                         + juce::String::fromUTF8 (" : rien n'a changé. Réessaie dans un instant.");
             else if (v.hasProperty ("sent"))
             {
                 const auto t = v["target"].toString();
                 status = juce::String::fromUTF8 ("Message envoyé ") + (t.isEmpty() ? juce::String::fromUTF8 ("à tout le monde") : "à @" + t)
                          + juce::String::fromUTF8 (" : Kick l'affiche en quelques secondes (ou à l'ouverture de Variant).");
                 msgText.clear();
-                note = status;
             }
             else if (v.hasProperty ("reportDone"))
-            {
-                status = juce::String::fromUTF8 ("Signalement n°") + v["reportDone"].toString() + juce::String::fromUTF8 (" mis à jour.");
-                doneField.clear();
-                note = status;
-                fetch();
-                status = note;
-            }
+                status = juce::String::fromUTF8 ("Signalement #") + v["reportDone"].toString() + juce::String::fromUTF8 (" mis à jour.");
             else if (v.hasProperty ("pcs"))
             {
                 const auto h = v["handle"].toString();
@@ -977,9 +1116,6 @@ namespace telemetry
                       + juce::String::fromUTF8 (" bloqués. Variant s'arrête chez lui dans la minute.")
                     : "@" + h + juce::String::fromUTF8 (" débanni : ses PC peuvent de nouveau utiliser Variant.");
                 blockField.clear();
-                note = status;
-                fetch();
-                status = note;
             }
             else
             {
@@ -990,14 +1126,14 @@ namespace telemetry
                     ? "@" + h + juce::String::fromUTF8 (" désactivé : Variant s'arrête chez lui dans la minute (ou à sa prochaine ouverture).")
                     : "@" + h + juce::String::fromUTF8 (" réactivé : Variant remarche chez lui dans la minute.");
                 blockField.clear();
-                note = status;   // gardé à l'écran après la mise à jour de la liste
-                fetch();
-                status = note;
             }
+            note = status;   // gardé à l'écran après la mise à jour des chiffres
+            if (httpStatus == 200) fetch();
+            status = note;
             repaint();
         }
 
-        juce::Rectangle<int> card() const { return getLocalBounds().reduced (juce::jmax (20, getWidth() / 12), juce::jmax (20, getHeight() / 12)); }
+        juce::Rectangle<int> card() const { return getLocalBounds().reduced (juce::jmax (20, getWidth() / 14), juce::jmax (20, getHeight() / 14)); }
         static juce::String key()
         {
             const auto t = devEnv ("VARIANT_TEST_OWNER_KEY", {});   // pour les tests
@@ -1019,23 +1155,31 @@ namespace telemetry
         {
             const bool k = hasKey();
             keyField.setVisible (! k); saveKey.setVisible (! k);
-            list.setVisible (k); refresh.setVisible (k); changeKey.setVisible (k); reportsBtn.setVisible (k);
-            blockField.setVisible (k); blockBtn.setVisible (k); unblockBtn.setVisible (k); releaseBtn.setVisible (k);
-            for (juce::Component* c : { (juce::Component*) &banPcBtn, (juce::Component*) &banIpBtn, (juce::Component*) &unbanBtn, (juce::Component*) &msgTarget, (juce::Component*) &msgText, (juce::Component*) &msgBtn }) c->setVisible (k);
             if (serverUrl().isEmpty()) status = juce::String::fromUTF8 ("Serveur pas encore relié à Variant : rien n'est compté pour l'instant.");
             else if (! k) status = juce::String::fromUTF8 ("Entre ta clé des statistiques (la même que OWNER_KEY dans Cloudflare).");
+            updateTabs();
             resized();
             repaint();
-            if (k) { fetch(); startTimer (30000); }   // mis à jour toutes les 30 s tant que l'écran est ouvert
+            if (k) { failures = 0; fetch(); }
             else stopTimer();
         }
 
-        void timerCallback() override { fetch(); }
+        void updateTabs()
+        {
+            int open = 0;
+            if (auto* arr = data["reports"].getArray()) for (auto& row : *arr) if ((int) row["done"] == 0) ++open;
+            tabBugs.setButtonText (juce::String::fromUTF8 ("Bugs signalés") + (open > 0 ? " (" + juce::String (open) + ")" : juce::String()));
+            showDoneBtn.setButtonText (juce::String::fromUTF8 ("Afficher aussi les réglés"));
+        }
+
+        // actualisation : toutes les 30 s ; après un échec, nouvel essai rapide (3 s, 8 s, puis 30 s)
+        void timerCallback() override { stopTimer(); fetch(); }
 
         void fetch()
         {
             if (serverUrl().isEmpty() || ! hasKey()) return;
-            status = juce::String::fromUTF8 ("Mise à jour…");
+            if (fetcher != nullptr && fetcher->isThreadRunning()) return;   // une lecture est déjà en route : on la laisse finir
+            if (! data.isObject()) status = juce::String::fromUTF8 ("Chargement…");
             repaint();
             fetcher = std::make_unique<Fetcher> (this, serverUrl(), key(), "/v1/stats", juce::String(), false);
         }
@@ -1048,53 +1192,43 @@ namespace telemetry
 
         void show (const juce::String& body, int httpStatus)
         {
-            if (httpStatus == 403) { status = juce::String::fromUTF8 ("Clé refusée : clique « Changer la clé » et retape-la."); repaint(); return; }
+            if (httpStatus == 403) { status = juce::String::fromUTF8 ("Clé refusée : clique « Changer la clé » et retape-la."); offline = true; repaint(); return; }
             const auto v = juce::JSON::parse (body);
             if (httpStatus != 200 || ! v.isObject())
             {
-                status = juce::String::fromUTF8 ("Serveur injoignable pour l'instant (internet ?). Nouvel essai dans 30 s.");
+                ++failures;
+                const int retry = failures == 1 ? 3 : failures == 2 ? 8 : 30;
+                const auto why = httpStatus == 0 ? juce::String::fromUTF8 ("pas de réponse") : "code " + juce::String (httpStatus);
+                status = (data.isObject() ? juce::String::fromUTF8 ("Connexion au serveur difficile (") + why + juce::String::fromUTF8 (") : chiffres de ") + lastOk.formatted ("%H:%M:%S")
+                                          : juce::String::fromUTF8 ("Serveur pas encore joignable (") + why + ")")
+                         + juce::String::fromUTF8 ("  ·  nouvel essai dans ") + juce::String (retry) + " s";
+                offline = true;
                 repaint();
+                if (isVisible()) startTimer (retry * 1000);
                 return;
             }
+            failures = 0;
+            offline = false;
+            lastOk = juce::Time::getCurrentTime();
             const char* keys[] = { "installs", "activeNow", "today", "newToday", "week", "handles" };
             for (int i = 0; i < 6; ++i) numbers[(size_t) i] = juce::String ((juce::int64) v[keys[i]]);
             data = v;
             render();
+            updateTabs();
+            if (tab == 1) { bugs.setReports (data["reports"]); resized(); }
             status = note.isNotEmpty() ? note
-                   : juce::String::fromUTF8 ("Mis à jour à ") + juce::Time::getCurrentTime().formatted ("%H:%M:%S")
+                   : juce::String::fromUTF8 ("Mis à jour à ") + lastOk.formatted ("%H:%M:%S")
                      + juce::String::fromUTF8 ("  ·  « En ce moment » = Variant ouvert dans les 11 dernières minutes");
             note.clear();
             repaint();
+            if (isVisible()) startTimer (30000);
         }
 
-        // la liste : les @ (statistiques) ou les bugs signalés
+        // la liste des @
         void render()
         {
             const auto& v = data;
-            const int open = (int) v["reportsOpen"];
-            reportsBtn.setButtonText (showReports ? juce::String::fromUTF8 ("← Statistiques")
-                                                  : juce::String::fromUTF8 ("Signalements") + (open > 0 ? " (" + juce::String (open) + ")" : juce::String()));
             if (! v.isObject()) return;
-            if (showReports)
-            {
-                juce::String t;
-                t << juce::String::fromUTF8 ("BUGS SIGNALÉS  ·  ") << open << juce::String::fromUTF8 (" à régler\n");
-                t << juce::String::repeatedString ("-", 82) << "\n";
-                auto* arr = v["reports"].getArray();
-                if (arr == nullptr || arr->isEmpty()) t << juce::String::fromUTF8 ("Aucun signalement pour l'instant.\n");
-                else
-                    for (auto& row : *arr)
-                    {
-                        t << "n°" << row["id"].toString() << ((int) row["done"] != 0 ? juce::String::fromUTF8 ("  [RÉGLÉ]") : juce::String())
-                          << "  " << when ((juce::int64) row["at"]) << "  @" << row["handle"].toString()
-                          << "  v" << row["version"].toString() << "  " << row["lang"].toString() << "\n";
-                        t << "   " << row["os"].toString() << "  ·  " << row["host"].toString() << "\n";
-                        t << "   " << row["text"].toString().replace ("\n", "\n   ") << "\n\n";
-                    }
-                list.setText (t, false);
-                return;
-            }
-
             juce::String t;
             // colonnes : @ | installations | ouverts maintenant | nombre d'ouvertures | 1re fois | dernière fois
             t << juce::String::fromUTF8 ("@ INSTAGRAM                 INSTALLS  EN DIRECT  OUVERT.  1re FOIS     DERNIÈRE\n");
@@ -1119,25 +1253,12 @@ namespace telemetry
             list.setText (t, false);
         }
 
-        void doneAction()
-        {
-            const auto n = doneField.getText().trim().getIntValue();
-            if (n <= 0 || serverUrl().isEmpty() || ! hasKey()) { status = juce::String::fromUTF8 ("Tape d'abord le numéro du signalement (n°…)."); repaint(); return; }
-            bool isDone = false;
-            if (auto* arr = data["reports"].getArray())
-                for (auto& row : *arr) if ((int) row["id"] == n) isDone = (int) row["done"] != 0;
-            auto* o = new juce::DynamicObject();
-            o->setProperty ("id", n);
-            o->setProperty ("done", ! isDone);
-            status = juce::String::fromUTF8 ("Mise à jour du signalement…");
-            repaint();
-            action = std::make_unique<Fetcher> (this, serverUrl(), key(), "/v1/report-done", juce::JSON::toString (juce::var (o), true), true);
-        }
-
         juce::TextButton refresh { "Actualiser" }, close { "Fermer" }, changeKey { juce::String::fromUTF8 ("Changer la clé") }, saveKey { "Valider" };
+        juce::TextButton tabStats { "Statistiques" }, tabBugs { juce::String::fromUTF8 ("Bugs signalés") }, tabUpd { juce::String::fromUTF8 ("Mises à jour") };
+        juce::TextButton showDoneBtn { juce::String::fromUTF8 ("Afficher aussi les réglés") };
         juce::TextEditor keyField, list;
         juce::String status;
-        juce::Rectangle<int> statusArea;
+        juce::Rectangle<int> statusArea, titleArea;
         std::array<juce::Rectangle<int>, 6> tiles;
         std::array<juce::String, 6> numbers { "-", "-", "-", "-", "-", "-" };
         juce::String note;
@@ -1146,9 +1267,11 @@ namespace telemetry
         juce::TextButton banPcBtn { juce::String::fromUTF8 ("Bannir ses PC") }, banIpBtn { juce::String::fromUTF8 ("Bannir PC + IP") }, unbanBtn { juce::String::fromUTF8 ("Débannir") };
         juce::TextEditor msgTarget, msgText;
         juce::TextButton msgBtn { juce::String::fromUTF8 ("Envoyer via Kick") };
-        juce::TextButton reportsBtn { juce::String::fromUTF8 ("Signalements") }, doneBtn { juce::String::fromUTF8 ("Marquer réglé") };
-        juce::TextEditor doneField;
-        bool showReports = false;
+        BugList bugs;
+        juce::Viewport bugView;
+        int tab = 0, failures = 0;
+        bool offline = false;
+        juce::Time lastOk;
         juce::var data;   // dernière réponse du serveur
         std::unique_ptr<Fetcher> fetcher, action;
     };

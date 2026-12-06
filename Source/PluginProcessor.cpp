@@ -3334,7 +3334,7 @@ bool VariantProcessor::loadSliceFile (const juce::File& file)
     if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
         return false;
     const double sr = reader->sampleRate;
-    const int len = (int) juce::jmin<juce::int64> (reader->lengthInSamples, (juce::int64) (sr * 120.0));
+    const int len = (int) juce::jmin<juce::int64> (reader->lengthInSamples, (juce::int64) (sr * 420.0));   // jusqu'à 7 min (morceau entier téléchargé)
     const int ch = (int) juce::jlimit (1u, 2u, reader->numChannels);
     juce::AudioBuffer<float> data (ch, len);
     reader->read (&data, 0, len, 0, true, ch > 1);

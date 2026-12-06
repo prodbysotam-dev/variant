@@ -66,7 +66,7 @@ public:
     void setContentHeight (int h) { height = h; resized(); }
 
 private:
-    juce::Viewport view;
+    wheel::LatchViewport view;
     juce::Component& inner;
     int height;
 };
@@ -119,7 +119,7 @@ struct CardMover
         for (int up = 0; up < 2; ++up)
         {
             const auto a = arrow (card, up == 1).toFloat();
-            g.setColour (Palette::panel2.withAlpha (0.9f)); g.fillRoundedRectangle (a, 5.0f);
+            g.setColour (Palette::panel2.withAlpha (0.9f)); dz::fillRR (g, a, 5.0f);
             g.setColour (Palette::dim);
             juce::Path p;
             const auto c = a.getCentre();
@@ -148,7 +148,7 @@ public:
         for (int up = 0; up < 2; ++up)
         {
             const auto a = (up == 1 ? r.removeFromLeft (24) : r.removeFromRight (24)).toFloat();
-            g.setColour (Palette::panel2.withAlpha (0.9f)); g.fillRoundedRectangle (a, 5.0f);
+            g.setColour (Palette::panel2.withAlpha (0.9f)); dz::fillRR (g, a, 5.0f);
             g.setColour (Palette::dim);
             juce::Path p;
             const auto c = a.getCentre();
@@ -186,8 +186,8 @@ public:
         {
             // V3 : onglet de couche sur une ligne (on / numéro + nom / volume / solo), l'actif souligné de sa couleur
             g.setColour (sel ? accent.withAlpha (0.14f) : (over || dropping ? Palette::text.withAlpha (0.06f) : Palette::panel));
-            g.fillRoundedRectangle (r, 6.0f);
-            if (sel || dropping) { g.setColour (accent); g.fillRoundedRectangle (r.getX() + 6.0f, r.getBottom() - 2.5f, r.getWidth() - 12.0f, 2.5f, 1.2f); }
+            dz::fillRR (g, r, 6.0f);
+            if (sel || dropping) { g.setColour (accent); dz::fillRR (g, r.getX() + 6.0f, r.getBottom() - 2.5f, r.getWidth() - 12.0f, 2.5f, 1.2f); }
             const auto pw = powerRect();
             g.setColour (on && loaded ? accent : Palette::text.withAlpha (0.12f));
             g.fillEllipse (pw);
@@ -215,12 +215,12 @@ public:
         if (sel || over || dropping)
         {
             g.setColour (accent.withAlpha (dropping ? 0.35f : 0.18f));
-            g.fillRoundedRectangle (r.expanded (1.0f), 14.0f);
+            dz::fillRR (g, r.expanded (1.0f), 14.0f);
         }
         g.setColour (sel ? accent.withAlpha (0.16f) : Palette::panel);
-        g.fillRoundedRectangle (r, 13.0f);
+        dz::fillRR (g, r, 13.0f);
         g.setColour (sel || dropping ? accent : Palette::line);
-        g.drawRoundedRectangle (r, 13.0f, sel ? 1.6f : 1.0f);
+        dz::drawRR (g, r, 13.0f, sel ? 1.6f : 1.0f);
 
         // bouton on / off
         const auto pw = powerRect();
@@ -266,7 +266,7 @@ public:
                     const float m = b.getMagnitude (0, s0, juce::jmax (1, s1 - s0)) / peak;
                     const float hh = juce::jmax (1.0f, m * wr.getHeight());
                     g.setColour (accent.withAlpha (on ? 0.8f : 0.3f));
-                    g.fillRoundedRectangle (wr.getX() + (float) i * 3.0f, wr.getCentreY() - hh * 0.5f, 2.0f, hh, 1.0f);
+                    dz::fillRR (g, wr.getX() + (float) i * 3.0f, wr.getCentreY() - hh * 0.5f, 2.0f, hh, 1.0f);
                 }
             }
             g.setColour (Palette::dim);
@@ -348,16 +348,16 @@ private:
         const auto vr = volRect();
         const float db = proc.getParam (VariantProcessor::layerId ("L", layer) + "Vol");
         const float pos = juce::jlimit (0.0f, 1.0f, (db + 36.0f) / 48.0f);
-        g.setColour (Palette::panel2); g.fillRoundedRectangle (vr, 4.0f);
-        g.setColour (accent.withAlpha (active ? 0.85f : 0.35f)); g.fillRoundedRectangle (vr.withWidth (juce::jmax (8.0f, vr.getWidth() * pos)), 4.0f);
+        g.setColour (Palette::panel2); dz::fillRR (g, vr, 4.0f);
+        g.setColour (accent.withAlpha (active ? 0.85f : 0.35f)); dz::fillRR (g, vr.withWidth (juce::jmax (8.0f, vr.getWidth() * pos)), 4.0f);
         const float zx = vr.getX() + vr.getWidth() * 0.75f;   // repère 0 dB
         g.setColour (Palette::text.withAlpha (0.5f)); g.fillRect (zx - 0.5f, vr.getY() - 2.0f, 1.0f, vr.getHeight() + 4.0f);
         g.setColour (Palette::text.withAlpha (volDrag || overVol ? 1.0f : 0.7f)); g.setFont (uiFont (11.0f, juce::Font::bold));
         if (! compact()) g.drawText ((db > 0.05f ? "+" : "") + juce::String (db, 1) + " dB", juce::Rectangle<float> (vr.getRight() + 4.0f, vr.getY() - 4.0f, 52.0f, 16.0f), juce::Justification::centredLeft);
         const auto sr2 = soloRect();
         const bool solo = soloed == layer;
-        g.setColour (solo ? Palette::peach : Palette::panel2); g.fillRoundedRectangle (sr2, 4.0f);
-        g.setColour (solo ? Palette::peach : Palette::line); g.drawRoundedRectangle (sr2, 4.0f, 1.0f);
+        g.setColour (solo ? Palette::peach : Palette::panel2); dz::fillRR (g, sr2, 4.0f);
+        g.setColour (solo ? Palette::peach : Palette::line); dz::drawRR (g, sr2, 4.0f, 1.0f);
         g.setColour (solo ? Palette::bg : Palette::dim); g.setFont (uiFont (11.0f, juce::Font::bold));
         g.drawText ("S", sr2, juce::Justification::centred);
     }
@@ -577,6 +577,7 @@ public:
         pick.setColour (juce::TextButton::buttonColourId, Palette::lavender.withAlpha (0.25f));
         pick.setTooltip (fr ("Choisis un VST3 (Serum, Zenology, Diva…) : il joue tes notes, tes accords et ton arpège, et son son passe dans les effets de Variant.\nTu peux aussi glisser un .vst3 ou un preset .vstpreset sur cette ligne."));
         pick.onClick = [this] { showPluginMenu(); };
+        if (slot == 0) pick.getProperties().set ("primary", true);   // refonte : ouvrir un plugin = l'action principale de la zone
         openWin.setTooltip (fr ("Ouvre l'interface du plugin pour choisir un preset et modifier le son. Fenêtre devant = ton clavier d'ordinateur joue des notes."));
         openWin.onClick = [this] { open(); };
         power.setClickingTogglesState (true);
@@ -650,7 +651,7 @@ public:
     {
         auto r = getLocalBounds().toFloat().reduced (0.5f, 2.0f);
         g.setColour (dropping ? Palette::lavender.withAlpha (0.18f) : Palette::panel2.withAlpha (h().isLoaded() ? 0.6f : 0.25f));
-        g.fillRoundedRectangle (r, 8.0f);
+        dz::fillRR (g, r, 8.0f);
         g.setColour (Palette::lavender.withAlpha (h().isLoaded() ? 0.9f : 0.4f));
         g.setFont (uiFont (ui::flat() ? 15.0f : 11.0f, juce::Font::bold));
         g.drawText (juce::String (slot + 1), getLocalBounds().removeFromLeft (ui::flat() ? 28 : 20), juce::Justification::centred);
@@ -670,6 +671,7 @@ public:
             r.removeFromLeft (22);
             const bool loaded = h().isLoaded();
             pick.setColour (juce::TextButton::buttonColourId, Palette::lavender.withAlpha (loaded ? 0.25f : 0.32f));
+            pick.getProperties().set ("primary", slot == 0 && ! loaded);
             pick.setBounds (r.removeFromLeft (loaded ? 210 : juce::jmin (340, r.getWidth() / 2))); r.removeFromLeft (8);
             statusArea = {};
             if (! loaded) { statusArea = r.withTrimmedLeft (6); return; }
@@ -716,6 +718,9 @@ public:
     }
 
     void open() { h().openWindow(); if (onWindowOpened) onWindowOpened(); }
+    // la liste des plugins, ouverte depuis un autre bouton (panneau latéral « Plugins »)
+    void showPluginMenuAt (juce::Component* anchor) { showPluginMenu (anchor); }
+    bool isLoaded() { return h().isLoaded(); }
 
 private:
     VariantProcessor& proc;
@@ -728,7 +733,7 @@ private:
     bool dropping = false;
     std::unique_ptr<juce::FileChooser> chooser;
 
-    void showPluginMenu()
+    void showPluginMenu (juce::Component* anchor = nullptr)
     {
         const auto files = HostedInstrument::installedPlugins();
         juce::PopupMenu m;
@@ -755,7 +760,7 @@ private:
             m.addSubMenu (fr ("Plage du pitch bend du plugin (glide / slide)"), bend);
         }
         juce::Component::SafePointer<HostedRow> self (this);
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&pick), [self, files] (int r)
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (anchor != nullptr ? anchor : &pick), [self, files] (int r)
         {
             if (self == nullptr || r <= 0) return;
             if (r > 9100 && r <= 9200) { self->h().bendRange.store (r - 9100); return; }
@@ -814,6 +819,14 @@ public:
     }
     std::function<void()> onHeightChanged, onWindowOpened;
     static constexpr int rowH = 40, headerH = 30;
+
+    // panneau latéral « Plugins » : ajouter un plugin dans la première ligne libre, ouvrir la fenêtre d un plugin chargé
+    void showAddMenu (juce::Component* anchor)
+    {
+        for (auto* r : rows) if (! r->isLoaded()) { r->showPluginMenuAt (anchor); return; }
+        if (! rows.isEmpty()) rows.getLast()->showPluginMenuAt (anchor);   // les 8 places sont prises : on remplace le dernier
+    }
+    void openSlot (int s) { if (juce::isPositiveAndBelow (s, rows.size()) && rows[s]->isLoaded()) rows[s]->open(); }
     static int rowHt() { return ui::flat() ? 52 : rowH; }
     static int headHt() { return ui::flat() ? 62 : headerH; }
 
@@ -828,20 +841,21 @@ public:
             drawCard (g, getLocalBounds(), fr ("PLUGINS DANS VARIANT"), Palette::lavender);
             g.setColour (Palette::dim);
             g.setFont (uiFont (14.0f));
+            if (! design::on())   // refonte : pas de sous-titre (l'explication est dans l'infobulle)
             g.drawText (fr ("Serum, Vital, Zenology… jouent tes notes, accords et arpèges, puis passent dans tes effets"),
                         juce::Rectangle<float> (14.0f, 32.0f, r.getWidth() - 28.0f, 20.0f), juce::Justification::centredLeft, true);
             const float used = (float) (headHt() + visibleRows() * rowHt());
-            if (r.getHeight() - used > 30.0f)
+            if (r.getHeight() - used > 30.0f && ! design::on())
                 g.drawText (fr ("ou glisse un fichier .vst3 ici"), r.withTrimmedTop (used).reduced (14.0f, 6.0f), juce::Justification::centredLeft, true);
             return;
         }
         g.setColour (Palette::panel);
-        g.fillRoundedRectangle (r, 12.0f);
+        dz::fillRR (g, r, 12.0f);
         g.setColour (anyLoaded() ? Palette::lavender.withAlpha (0.7f) : Palette::line);
-        g.drawRoundedRectangle (r.reduced (0.5f), 12.0f, 1.0f);
+        dz::drawRR (g, r.reduced (0.5f), 12.0f, 1.0f);
         auto t = getLocalBounds().reduced (14, 0).removeFromTop (headerH);
         g.setColour (Palette::lavender);
-        g.fillRoundedRectangle (juce::Rectangle<float> (4.0f, 14.0f).withCentre ({ (float) t.getX() + 2.0f, (float) t.getCentreY() }), 2.0f);
+        dz::fillRR (g, juce::Rectangle<float> (4.0f, 14.0f).withCentre ({ (float) t.getX() + 2.0f, (float) t.getCentreY() }), 2.0f);
         g.setColour (Palette::text.withAlpha (ui::level >= 2 ? 0.88f : 0.75f));
         g.setFont (headFont());
         g.drawText (headTitle (fr ("PLUGINS DANS VARIANT")), t.withTrimmedLeft (12), juce::Justification::centredLeft);
@@ -904,7 +918,7 @@ private:
 class TakeCard : public juce::Component, private juce::Timer
 {
 public:
-    explicit TakeCard (VariantProcessor& p, bool arpTake = false) : proc (p), forArp (arpTake)
+    explicit TakeCard (VariantProcessor& p, bool arpTake = false, bool compactCard = false) : proc (p), forArp (arpTake), compact (compactCard)
     {
         for (auto* c : std::initializer_list<juce::Component*> { &recBtn, &clearBtn, &chipMidi, &chipWav }) addAndMakeVisible (c);
         recBtn.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffff4d6d));
@@ -927,6 +941,23 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        if (compact)
+        {
+            // panneau latéral : Rec tout de suite à portée, le chrono, puis les fichiers à glisser dans FL
+            auto secs = [] (double s) { const int t = (int) s; return juce::String (t / 60) + ":" + juce::String (t % 60).paddedLeft ('0', 2); };
+            const int st = proc.takeStatus();
+            g.setColour (st == 2 ? juce::Colour (0xffe5484d) : Palette::text.withAlpha (st == 0 ? 0.4f : 0.95f));
+            g.setFont (uiFont (17.0f, juce::Font::bold));
+            g.drawFittedText (secs (st == 0 ? 0.0 : proc.takeSeconds()), timeArea.toNearestInt(), juce::Justification::centredRight, 1, 0.7f);
+            g.setColour (Palette::dim);
+            g.setFont (uiFont (12.5f));
+            const juce::String txt = st == 0 ? (forArp ? fr ("Enregistre ce que joue l'arpège") : fr ("Enregistre ce que tu joues"))
+                                   : st == 1 ? fr ("Joue une note pour démarrer")
+                                   : st == 2 ? fr ("Enregistrement…")
+                                             : fr ("Glisse le MIDI ou le WAV dans FL");
+            g.drawFittedText (txt, statusArea, juce::Justification::centredLeft, 2, 0.85f);
+            return;
+        }
         if (ui::flat() && ! forArp)
         {
             // V3 : même carte que le reste du plugin — bouton Rec sobre, chrono, ce qu'il faut faire, puis les fichiers à glisser
@@ -937,7 +968,7 @@ public:
             g.drawFittedText (secs (proc.takeStatus() == 0 ? 0.0 : proc.takeSeconds()), timeArea.toNearestInt(), juce::Justification::centred, 1, 0.6f);
             g.setColour (Palette::dim);
             g.setFont (uiFont (14.0f));
-            const juce::String st = proc.takeStatus() == 0 ? fr ("Clique sur Rec puis joue : MIDI + son, prêts à glisser dans FL") : statusText();
+            const juce::String st = proc.takeStatus() == 0 ? (design::on() ? juce::String() : fr ("Clique sur Rec puis joue : MIDI + son, prêts à glisser dans FL")) : statusText();
             g.drawFittedText (st, statusArea, juce::Justification::centredLeft, 1, 0.8f);
             return;
         }
@@ -949,6 +980,25 @@ public:
 
     void resized() override
     {
+        if (compact)
+        {
+            auto r = getLocalBounds();
+            auto row = r.removeFromTop (38);
+            timeArea = row.removeFromRight (56).toFloat();
+            row.removeFromRight (6);
+            clearBtn.setBounds (row.removeFromRight (34));
+            row.removeFromRight (6);
+            recBtn.setBounds (row);
+            r.removeFromTop (4);
+            statusArea = r.removeFromTop (32);
+            r.removeFromTop (4);
+            auto chips = r.removeFromTop (32);
+            const int cw = (chips.getWidth() - 6) / 2;
+            chipMidi.setBounds (chips.removeFromLeft (cw));
+            chips.removeFromLeft (6);
+            chipWav.setBounds (chips);
+            return;
+        }
         if (ui::flat() && ! forArp)
         {
             auto r = getLocalBounds().reduced (14, 10).withTrimmedTop (26);
@@ -983,6 +1033,7 @@ public:
     }
 
     static constexpr int preferredHeight = 108;
+    static constexpr int compactHeight = 110;
     static int prefHeight() { return ui::flat() ? 154 : preferredHeight; }
 
 private:
@@ -1004,6 +1055,7 @@ private:
         recBtn.setToggleState (s == 1 || s == 2, juce::dontSendNotification);
         recBtn.setButtonText (s == 1 || s == 2 ? fr ("■ Stop") : fr ("● Rec"));
         clearBtn.setEnabled (s != 0);
+        if (compact) clearBtn.setButtonText (juce::String::fromUTF8 ("✕"));
         chipMidi.setAlpha (s == 3 ? 1.0f : 0.4f);
         chipWav.setAlpha (s == 3 ? 1.0f : 0.4f);
         repaint();
@@ -1014,7 +1066,7 @@ private:
         const int s = proc.takeStatus();
         const int sig = s * 100000 + (int) (proc.takeSeconds() * 10.0);
         if (sig != lastSig) { lastSig = sig; refresh(); }
-        if (ui::flat() && (s == 1 || s == 2)) { pulse += 0.1f; recBtn.pulse = 0.5f + 0.5f * std::sin (pulse * 3.0f); recBtn.repaint(); }
+        if ((ui::flat() || compact) && (s == 1 || s == 2)) { pulse += 0.1f; recBtn.pulse = 0.5f + 0.5f * std::sin (pulse * 3.0f); recBtn.repaint(); }
     }
 
     // un seul fichier par prise (glisser deux fois ne recrée pas de copie)
@@ -1022,7 +1074,7 @@ private:
     juce::File getMid() { if (! midFile.existsAsFile()) midFile = proc.exportTakeMidi(); return midFile; }
 
     VariantProcessor& proc;
-    bool forArp = false;
+    bool forArp = false, compact = false;
     RecDot recBtn { fr ("● Rec") };
     juce::TextButton clearBtn { fr ("Effacer") };
     juce::Rectangle<float> timeArea;
@@ -1168,7 +1220,7 @@ public:
     {
         auto a = area();
         g.setColour (Palette::panel2.withAlpha (0.55f));
-        g.fillRoundedRectangle (getLocalBounds().toFloat(), 8.0f);
+        dz::fillRR (g, getLocalBounds().toFloat(), 8.0f);
         g.setColour (Palette::line.withAlpha (0.5f));
         for (int i = 1; i < 4; ++i) g.drawHorizontalLine ((int) (a.getY() + a.getHeight() * i / 4.0f), a.getX(), a.getRight());
 
@@ -1362,7 +1414,7 @@ public:
         drawCard (g, getLocalBounds(), fr ("EN DIRECT  ·  les notes du piano roll de ton logiciel"), Palette::pink);
         auto area = getLocalBounds().toFloat().reduced (12.0f, 8.0f).withTrimmedTop (28.0f);
         g.setColour (Palette::bg.withAlpha (0.55f));
-        g.fillRoundedRectangle (area, 6.0f);
+        dz::fillRR (g, area, 6.0f);
         const auto label = area.removeFromLeft (34.0f);
         area = area.reduced (2.0f, 4.0f);
 
@@ -1420,7 +1472,7 @@ public:
             auto r = juce::Rectangle<float> (x0, yOf (n.note) - rh, juce::jmax (3.0f, x1 - x0), rh);
             const auto c = Palette::pink.interpolatedWith (Palette::bg, 0.45f * (1.0f - (float) n.vel / 127.0f));
             g.setColour (playing ? c.brighter (0.25f) : c);
-            g.fillRoundedRectangle (r, 2.5f);
+            dz::fillRR (g, r, 2.5f);
             if (playing && r.getWidth() > 26.0f && rh >= 10.0f)
             {
                 g.setColour (juce::Colours::black.withAlpha (0.8f));
@@ -1520,6 +1572,12 @@ public:
 
         addChildComponent (liveView);
         liveView.setVisible (ui::flat());
+        if (design::on())
+        {
+            // tous les réglages du son restent visibles (enveloppe, mélange, variations, slide, en direct)
+            addChildComponent (plusBtn);
+            setPlusOpen (true);
+        }
         selectLayer (proc.selectedLayer);
     }
 
@@ -1652,6 +1710,7 @@ public:
             g.drawText (fr ("Couche vide : glisse un son, clique pour parcourir, ou choisis dans la bibliothèque"), info, juce::Justification::centredLeft);
         }
 
+        folds.paintClosed (g);   // refonte : cases fermées (juste leur titre)
         drawCard (g, mixCard, fr ("MÉLANGE DES COUCHES & SORTIE"), Palette::peach);
         g.setColour (Palette::dim);
         g.setFont (uiFont (12.0f));
@@ -1698,6 +1757,49 @@ public:
             layoutBlock (b, rect);
         };
         auto chipsVisible = [&] { if (apply) for (int i = 0; i < chips.size(); ++i) chips[i]->setVisible (i < nChips); };
+        if (design::on())
+        {
+            // refonte : couches, plugins et prise sont dans le panneau de gauche. Ici : le son choisi et ses réglages
+            // principaux, puis « Plus de réglages » (enveloppe, mélange, variations, slide, en direct), fermé de base
+            // chaque case s'ouvre / se ferme par son titre ; les moins importantes sont fermées de base
+            int y = 0;
+            if (apply) folds.begin (*this, [this] { resized(); repaint(); if (onContentHeight) onContentHeight(); });
+            struct Entry { int b; const char* key; const char* title; bool def; };
+            // C : on part de la couche (ce qu'on règle le plus), puis le son ; A et B : le son d'abord
+            static const Entry orderAB[] = { { blockSound, "son.sample", "Sample", true }, { 0, "son.layer", "Couche", true },
+                                             { 1, "son.env", "ENVELOPPE", true }, { blockHosted, "son.hosted", "Plugins dans Variant", false },
+                                             { 2, "son.mix", "MÉLANGE DES COUCHES & SORTIE", false }, { 3, "son.var", "VARIATIONS À CHAQUE NOTE", false },
+                                             { 4, "son.glide", "SLIDE / GLIDE", false }, { -1, "son.live", "EN DIRECT", false } };
+            static const Entry orderC[] = { { 0, "son.layer", "Couche", true }, { blockSound, "son.sample", "Sample", true },
+                                            { 1, "son.env", "ENVELOPPE", true }, { 3, "son.var", "VARIATIONS À CHAQUE NOTE", true },
+                                            { 2, "son.mix", "MÉLANGE DES COUCHES & SORTIE", false }, { 4, "son.glide", "SLIDE / GLIDE", false },
+                                            { blockHosted, "son.hosted", "Plugins dans Variant", false }, { -1, "son.live", "EN DIRECT", false } };
+            const Entry* order = design::studio() ? orderC : orderAB;
+            for (int i = 0; i < 8; ++i)
+            {
+                const auto& en = order[i];
+                const int h = en.b < 0 ? 190 : (en.b >= 1 && en.b <= 4 ? (int) squareH : blockHeight (en.b, W));
+                const juce::Rectangle<int> full { 0, y, W, h };
+                const bool o = fold::Set::open (en.key, en.def);
+                if (apply)
+                {
+                    if (en.b < 0) liveView.setBounds (full);
+                    else block (en.b, full);
+                    if (! o)
+                    {
+                        for (auto* cr : { &envCard, &mixCard, &varCard, &glideCard }) if (full.contains (cr->getCentre())) *cr = {};
+                        if (en.b >= 0) cards.rects[(size_t) en.b] = full.withHeight (fold::headerH);
+                    }
+                    const juce::String title = en.b == 0 ? fr ("COUCHE ") + juce::String (proc.selectedLayer + 1) : fr (en.title);
+                    // (le son : le titre « Sample » est celui de la carte de droite, la zone de dépôt reste cliquable)
+                    const int xOff = (en.b == blockSound && sampleCard != nullptr && o) ? sampleCard->getX() - full.getX() : 0;
+                    folds.place (en.key, title, en.def, full, xOff);
+                }
+                y += (o ? h : fold::headerH) + 12;
+            }
+            if (apply) folds.end();
+            return y + 16;
+        }
         if (ui::sidebar())
         {
             const int colW = 200, chipH = 70;
@@ -1835,6 +1937,7 @@ public:
 
 private:
     CardOrder cards { "son", numBlocks, defaultBlockOrder() };
+    fold::Set folds;   // refonte : cases qui s'ouvrent / se ferment
     CardOrderMouse cardMouse { *this, cards, [this] { resized(); repaint(); } };
     static bool narrow (juce::Rectangle<int> rect) { return ui::level >= 2 && rect.getWidth() < narrowW; }
     static constexpr int squareH = 236;
@@ -2025,6 +2128,20 @@ public:
     TakeCard takeCard { proc };
     LiveMidiView liveView { proc };
     juce::TextButton libraryButton, autoButton, scaleKbButton, morphBtn, morphUndoBtn, morphRedoBtn;
+    // refonte : « Plus de réglages » (enveloppe, mélange, variations, slide, en direct) — fermé de base, état mémorisé
+    juce::TextButton plusBtn;
+    bool plusOpen = false;
+    void setPlusOpen (bool open)
+    {
+        plusOpen = open;
+        plusBtn.setButtonText (fr ("Plus de réglages") + juce::String::fromUTF8 (open ? "  \xe2\x96\xb4" : "  \xe2\x96\xbe"));
+        for (auto* c : std::initializer_list<juce::Component*> { &attack, &decay, &sustain, &release, &envDelay, &envHold, &envGraph, &velocity, &gain, &tune,
+                                                                &layerHuman, &layerMode, &layerOrder, &loopChord, &varOn, &varStyle, &varAmount, &varCount,
+                                                                &velTone, &regen, &dots, &glideMode, &glideTime, &glideCurve, &slideIn, &liveView })
+            c->setVisible (open);
+        resized();
+        repaint();
+    }
     void updateMorphButtons()
     {
         morphUndoBtn.setEnabled (proc.canUndoMorph (proc.selectedLayer));
@@ -2541,7 +2658,7 @@ private:
         if (! juce::isPositiveAndBelow (row, sounds.size())) return;
         auto r = juce::Rectangle<float> (0, 1, (float) w, (float) h - 2);
         g.setColour (selected ? Palette::blue.withAlpha (0.22f) : (row % 2 ? Palette::panel2.withAlpha (0.5f) : juce::Colours::transparentBlack));
-        g.fillRoundedRectangle (r, 6.0f);
+        dz::fillRR (g, r, 6.0f);
         g.setColour (selected ? Palette::blue : Palette::dim);
         juce::Path tri;
         const float cy = r.getCentreY();
@@ -2563,7 +2680,7 @@ private:
                     const auto t = "# " + it->second[k];
                     const float tw = (float) juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), t) + 12.0f;
                     auto pill = pr.removeFromRight (tw); pr.removeFromRight (4.0f);
-                    g.setColour (Palette::peach.withAlpha (0.22f)); g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
+                    g.setColour (Palette::peach.withAlpha (0.22f)); dz::fillRR (g, pill, pill.getHeight() * 0.5f);
                     g.setColour (Palette::peach); g.drawText (t, pill, juce::Justification::centred);
                 }
             }
@@ -2784,7 +2901,7 @@ public:
         g.setFont (uiFont (11.0f, juce::Font::bold));
         const int w = juce::jmin (r.getWidth(), juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), s) + 14);
         auto pill = r.withWidth (w).toFloat();
-        g.setColour (Palette::bg.withAlpha (0.8f)); g.fillRoundedRectangle (pill, 8.0f);
+        g.setColour (Palette::bg.withAlpha (0.8f)); dz::fillRR (g, pill, 8.0f);
         g.setColour (col); g.drawFittedText (s, pill.toNearestInt(), juce::Justification::centred, 1);
     }
 
@@ -2792,7 +2909,7 @@ public:
     {
         auto r = getLocalBounds().toFloat();
         g.setColour (Palette::panel2.withAlpha (0.7f));
-        g.fillRoundedRectangle (r, 10.0f);
+        dz::fillRR (g, r, 10.0f);
         r = r.reduced (10.0f, 8.0f);
         float pv[fxs::numP];
         for (int k = 0; k < fxs::numP; ++k) pv[k] = proc.getParam (VariantProcessor::slotId (slot, "P" + juce::String (k + 1)));
@@ -2837,8 +2954,8 @@ public:
                     const int ev = fxs::glitchEventFor (k, pv);
                     auto cell = juce::Rectangle<float> (r.getX() + (k % 8) * cw, r.getY() + (k / 8) * ch, cw, ch).reduced (2.0f);
                     g.setColour (evCol[ev].withAlpha (ev == 0 ? 0.35f : 0.75f));
-                    g.fillRoundedRectangle (cell, 4.0f);
-                    if (((cur % 16) + 16) % 16 == k) { g.setColour (Palette::text); g.drawRoundedRectangle (cell, 4.0f, 1.8f); }
+                    dz::fillRR (g, cell, 4.0f);
+                    if (((cur % 16) + 16) % 16 == k) { g.setColour (Palette::text); dz::drawRR (g, cell, 4.0f, 1.8f); }
                     g.setColour (Palette::bg);
                     g.setFont (uiFont (12.0f, juce::Font::bold));
                     g.drawText (evName[ev], cell, juce::Justification::centred);
@@ -2906,7 +3023,7 @@ public:
                         const bool in = ((mask >> ((n - key + 12) % 12)) & 1) != 0;
                         auto k = juce::Rectangle<float> (kb.getX() + n * kw, kb.getY(), kw, kb.getHeight()).reduced (1.0f);
                         g.setColour (in ? inC.withAlpha (0.8f) : (black[n] ? Palette::panel : Palette::line));
-                        g.fillRoundedRectangle (k, 3.0f);
+                        dz::fillRR (g, k, 3.0f);
                         g.setColour (in ? Palette::bg : Palette::dim);
                         g.setFont (uiFont (10.5f, n == key ? juce::Font::bold : juce::Font::plain));
                         g.drawText (names[n], k, juce::Justification::centred);
@@ -2986,7 +3103,7 @@ private:
                     const float lvl = 0.25f + 0.65f * (1.0f - depth * pump * 0.6f);
                     auto bar = juce::Rectangle<float> (r.getX() + b * bw + 8.0f, r.getBottom() - lvl * (r.getHeight() - 16.0f) - 14.0f, bw - 16.0f, lvl * (r.getHeight() - 16.0f));
                     g.setColour (col.withAlpha (0.35f + 0.5f * pump));
-                    g.fillRoundedRectangle (bar, 4.0f);
+                    dz::fillRR (g, bar, 4.0f);
                     g.setColour (Palette::dim); g.setFont (uiFont (10.5f));
                     g.drawText (bn[b], juce::Rectangle<float> (r.getX() + b * bw, r.getBottom() - 13.0f, bw, 12.0f), juce::Justification::centred);
                 }
@@ -3060,7 +3177,7 @@ private:
                     const bool right = ping > 0.4f && (k % 2 == 1);
                     const float h = a * (r.getHeight() - 14.0f) * (1.0f - pv[6] * 0.4f * (k == 0 ? 0.0f : 1.0f));
                     g.setColour ((right ? Palette::blue : col).withAlpha (0.25f + 0.7f * a));
-                    g.fillRoundedRectangle (r.getX() + x * r.getWidth() - 3.0f, r.getBottom() - h, 6.0f, h, 3.0f);
+                    dz::fillRR (g, r.getX() + x * r.getWidth() - 3.0f, r.getBottom() - h, 6.0f, h, 3.0f);
                     a *= juce::jmax (0.05f, fb);
                 }
                 g.setColour (Palette::text.withAlpha (0.7f));
@@ -3194,7 +3311,7 @@ public:
         {
             auto cell = juce::Rectangle<float> (list.getX() + (i / rows) * cw, list.getY() + (i % rows) * chh, cw, chh).reduced (2.0f);
             g.setColour (i == cur ? col.withAlpha (0.85f) : Palette::panel2.withAlpha (0.8f));
-            g.fillRoundedRectangle (cell, 4.0f);
+            dz::fillRR (g, cell, 4.0f);
             g.setColour (i == cur ? Palette::bg : Palette::text.withAlpha (0.85f));
             g.setFont (uiFont (11.0f, i == cur ? juce::Font::bold : juce::Font::plain));
             g.drawFittedText (fr (names[i]), cell.toNearestInt().reduced (3, 0), juce::Justification::centred, 1, 0.8f);
@@ -3208,7 +3325,7 @@ public:
                 auto cell = juce::Rectangle<float> ((float) gridCol.getX(), gridCol.getY() + i * bh, (float) gridCol.getWidth(), bh).reduced (1.5f);
                 const bool on = gridDivs()[(size_t) i] == gridDiv;
                 g.setColour (on ? col.withAlpha (0.85f) : Palette::panel2.withAlpha (0.8f));
-                g.fillRoundedRectangle (cell, 4.0f);
+                dz::fillRR (g, cell, 4.0f);
                 g.setColour (on ? Palette::bg : Palette::text.withAlpha (0.85f));
                 g.setFont (uiFont (10.5f, juce::Font::bold));
                 g.drawText (gridDivs()[(size_t) i] == 0 ? juce::String ("X") : "1/" + juce::String (gridDivs()[(size_t) i]), cell, juce::Justification::centred);
@@ -3217,7 +3334,7 @@ public:
         // éditeur
         auto e = editor.toFloat();
         g.setColour (Palette::panel2.withAlpha (0.7f));
-        g.fillRoundedRectangle (e, 8.0f);
+        dz::fillRR (g, e, 8.0f);
         e = e.reduced (6.0f);
         // grille bien visible : lignes fines à chaque pas, épaisses à chaque quart
         const int gd = gridDiv > 0 ? gridDiv : 16;
@@ -3446,7 +3563,7 @@ public:
         {
             auto cell = juce::Rectangle<float> (list.getX() + (i / rows) * cw, list.getY() + (i % rows) * chh, cw, chh).reduced (2.0f);
             g.setColour (i == cur ? col.withAlpha (0.85f) : Palette::panel2.withAlpha (0.8f));
-            g.fillRoundedRectangle (cell, 4.0f);
+            dz::fillRR (g, cell, 4.0f);
             g.setColour (i == cur ? Palette::bg : Palette::text.withAlpha (0.85f));
             g.setFont (uiFont (11.0f, i == cur ? juce::Font::bold : juce::Font::plain));
             g.drawFittedText (fr (fxs::glitchPatternNames()[i]), cell.toNearestInt().reduced (3, 0), juce::Justification::centred, 1, 0.8f);
@@ -3454,7 +3571,7 @@ public:
 
         auto gr = grid.toFloat();
         g.setColour (Palette::panel2.withAlpha (0.7f));
-        g.fillRoundedRectangle (gr, 8.0f);
+        dz::fillRR (g, gr, 8.0f);
         gr = gr.reduced (6.0f);
         const float labelW = 70.0f;
         const auto pat = fxs::glitchPatternFor (proc.fxStores.glitch, slot, cur);
@@ -3474,9 +3591,9 @@ public:
                 auto cell = juce::Rectangle<float> (gr.getX() + labelW + s * sw, gr.getY() + l * sh, sw, sh).reduced (1.5f);
                 const bool on = pat.on (l, s);
                 g.setColour (on ? laneCol[l].withAlpha (0.85f) : (s % 4 == 0 ? Palette::line.brighter (0.15f) : Palette::line).withAlpha (0.6f));
-                g.fillRoundedRectangle (cell, 3.0f);
-                if (s == curStep) { g.setColour (Palette::text.withAlpha (0.8f)); g.drawRoundedRectangle (cell, 3.0f, 1.2f); }
-                if (hoverCell == juce::Point<int> (l, s)) { g.setColour (laneCol[l]); g.drawRoundedRectangle (cell, 3.0f, 2.0f); }
+                dz::fillRR (g, cell, 3.0f);
+                if (s == curStep) { g.setColour (Palette::text.withAlpha (0.8f)); dz::drawRR (g, cell, 3.0f, 1.2f); }
+                if (hoverCell == juce::Point<int> (l, s)) { g.setColour (laneCol[l]); dz::drawRR (g, cell, 3.0f, 2.0f); }
             }
         }
         g.setColour (Palette::dim);
@@ -3575,7 +3692,7 @@ public:
     {
         auto a = area();
         g.setColour (Palette::panel2.withAlpha (0.7f));
-        g.fillRoundedRectangle (getLocalBounds().toFloat(), 10.0f);
+        dz::fillRR (g, getLocalBounds().toFloat(), 10.0f);
         // grille : temps et demi-temps, comme ShaperBox
         const int beats = beatsShown();
         for (int b = 0; b <= beats * 4; ++b)
@@ -3727,7 +3844,7 @@ public:
     {
         auto a = plot();
         g.setColour (Palette::panel2.withAlpha (0.6f));
-        g.fillRoundedRectangle (getLocalBounds().toFloat(), 10.0f);
+        dz::fillRR (g, getLocalBounds().toFloat(), 10.0f);
         // grille
         g.setFont (uiFont (9.5f));
         for (float f : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f })
@@ -3828,6 +3945,7 @@ public:
 
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
+        if (wheel::passToPage (*this, e, w)) return;
         const int h = hit (e.position) >= 0 ? hit (e.position) : sel;
         if (h < 0) return;
         auto c = curve();
@@ -3996,9 +4114,9 @@ public:
         const auto rf = getLocalBounds().toFloat();
         const bool on = proc.getParam (VariantProcessor::slotId (slot, "On")) > 0.5f;
         g.setColour (Palette::panel);
-        g.fillRoundedRectangle (rf, 12.0f);
+        dz::fillRR (g, rf, 12.0f);
         g.setColour (on ? accent().withAlpha (0.5f) : Palette::line);
-        g.drawRoundedRectangle (rf.reduced (0.5f), 12.0f, 1.0f);
+        dz::drawRR (g, rf.reduced (0.5f), 12.0f, 1.0f);
 
         auto t = getLocalBounds().reduced (16, 10).removeFromTop (24);
         g.setColour (Palette::dim);
@@ -4188,8 +4306,8 @@ public:
             // V2 (liste) / V3 (pastilles) : petite icône + nom sur une ligne
             r = getLocalBounds().toFloat().reduced (1.0f);
             g.setColour (over ? accent.withAlpha (0.16f) : (ui::flat() ? Palette::text.withAlpha (0.06f) : Palette::panel));
-            g.fillRoundedRectangle (r, ui::flat() ? 5.0f : 7.0f);
-            if (! ui::flat()) { g.setColour (over ? accent : Palette::line.withAlpha (0.7f)); g.drawRoundedRectangle (r, 7.0f, 1.0f); }
+            dz::fillRR (g, r, ui::flat() ? 5.0f : 7.0f);
+            if (! ui::flat()) { g.setColour (over ? accent : Palette::line.withAlpha (0.7f)); dz::drawRR (g, r, 7.0f, 1.0f); }
             auto ic = r.reduced (6.0f, 5.0f).removeFromLeft (r.getHeight() - 10.0f + 8.0f);
             fxs::drawIcon (g, type, ic, over ? time * 1.8f : 0.0f, accent);
             g.setColour (Palette::text.withAlpha (over ? 1.0f : 0.88f));
@@ -4200,16 +4318,16 @@ public:
         if (over)
         {
             g.setColour (accent.withAlpha (0.18f));
-            g.fillRoundedRectangle (r.expanded (2.0f), 14.0f);
+            dz::fillRR (g, r.expanded (2.0f), 14.0f);
         }
         g.setColour (Palette::panel);
-        g.fillRoundedRectangle (r, 12.0f);
+        dz::fillRR (g, r, 12.0f);
         g.setColour (over ? accent : Palette::line);
-        g.drawRoundedRectangle (r, 12.0f, 1.0f);
+        dz::drawRR (g, r, 12.0f, 1.0f);
 
         auto iconArea = r.reduced (10.0f, 7.0f).removeFromTop (ui::flat() ? 42.0f : 30.0f);
         g.setColour (accent.withAlpha (0.08f));
-        g.fillRoundedRectangle (iconArea.expanded (4.0f, 2.0f), 8.0f);
+        dz::fillRR (g, iconArea.expanded (4.0f, 2.0f), 8.0f);
         fxs::drawIcon (g, type, iconArea, over ? time * 1.8f : time, accent);
 
         g.setColour (Palette::text);
@@ -4290,6 +4408,13 @@ public:
 
     std::function<void (int)> onHeightChanged;
     std::function<void (int)> onEffectAdded;
+    // refonte : palette d'effets ouverte depuis le panneau de gauche, et « n'ouvrir que cet effet »
+    bool paletteOpen = false;
+    void setPaletteOpen (bool open) { paletteOpen = open; resized(); if (onHeightChanged) onHeightChanged (neededHeight()); repaint(); }
+    void openOnly (int slot) { openSlots = { slot }; paletteOpen = false; rebuild(); }
+    void addEffectType (int type) { addAt (type, -1); }   // version D : ajouté depuis la barre de commande
+    int chainCount() const { return cards.size(); }
+
 
     void tick()
     {
@@ -4326,6 +4451,7 @@ public:
     {
         g.setColour (Palette::text.withAlpha (ui::level >= 2 ? 0.88f : 0.65f));
         g.setFont (headFont());
+        folds.paintClosed (g);   // refonte : liste des effets fermée
        #ifndef VARIANT_SINGLE_FX
         g.drawText (headTitle (fr ("EFFETS DISPONIBLES  ·  glisse-les dans ta chaîne")), paletteTitle, juce::Justification::centredLeft, true);
         g.drawText (headTitle (fr ("TA CHAÎNE D'EFFETS  ·  le son passe de haut en bas")), chainTitle, juce::Justification::centredLeft, true);
@@ -4336,11 +4462,11 @@ public:
         {
             auto e = cards.isEmpty() ? zone.removeFromTop (140) : zone;
             juce::Path border, dashed;
-            border.addRoundedRectangle (e.toFloat().reduced (1.0f), 14.0f);
+            dz::addRR (border, e.toFloat().reduced (1.0f), 14.0f);
             const float dashes[] = { 7.0f, 5.0f };
             juce::PathStrokeType (1.5f).createDashedStroke (dashed, border, dashes, 2);
             g.setColour (dropHighlight ? Palette::peach.withAlpha (0.08f) : Palette::panel.withAlpha (0.5f));
-            g.fillRoundedRectangle (e.toFloat(), 14.0f);
+            dz::fillRR (g, e.toFloat(), 14.0f);
             g.setColour (dropHighlight ? Palette::peach : Palette::line.brighter (0.3f));
             g.fillPath (dashed);
             if (cards.isEmpty())
@@ -4355,6 +4481,36 @@ public:
     void resized() override
     {
         chainArea = {};
+        if (design::on())
+        {
+            // refonte : la chaîne est aussi dans le panneau de gauche ; ici le détail des effets.
+            // Les tuiles des effets n'apparaissent que pour en ajouter (bouton « + Ajouter un effet ») ou si la chaîne est vide.
+            const bool showTiles = true;   // la liste des effets reste toujours visible (clic ou glisser pour ajouter)
+            for (auto* t : tiles) t->setVisible (showTiles);
+            int y = 0;
+            paletteTitle = {};
+            if (showTiles)
+            {
+                // la liste des effets se ferme par son titre (ouverte de base)
+                folds.begin (*this, [this] { resized(); if (onHeightChanged) onHeightChanged (neededHeight()); repaint(); });
+                const bool o = fold::Set::open ("fx.palette", true);
+                paletteTitle = o ? juce::Rectangle<int> { 0, 0, getWidth(), 22 } : juce::Rectangle<int>();
+                const int gap = 6, cols = juce::jlimit (4, 7, (getWidth() + gap) / 116);
+                const int tw = (getWidth() - (cols - 1) * gap) / cols, th = 78;
+                for (int i = 0; i < tiles.size(); ++i)
+                    tiles[i]->setBounds ((i % cols) * (tw + gap), 30 + (i / cols) * (th + gap), tw, th);
+                y = 30 + ((tiles.size() + cols - 1) / cols) * (th + gap) + 12;
+                folds.place ("fx.palette", fr ("Effets disponibles"), true, { 0, 0, getWidth(), y - 12 }, 0, 0);
+                folds.end();
+                if (! o) y = fold::headerH + 12;
+            }
+            chainTitle = { 0, y, getWidth(), 22 };
+            chainTop = y + 30;
+            chainArea = { 0, chainTop - 6, getWidth(), juce::jmax (140, getHeight() - chainTop) };
+            auto c = getLocalBounds().withTrimmedTop (chainTop);
+            for (auto* card : cards) { card->setBounds (c.removeFromTop (cardH (card))); c.removeFromTop (8); }
+            return;
+        }
         if (ui::sidebar())
         {
             // V2 : la liste des effets en colonne à gauche, la chaîne prend toute la hauteur à droite
@@ -4449,6 +4605,7 @@ private:
         if (s < 0) return;
         if (index >= 0) for (int k = s; k > index; --k) proc.moveEffect (k, -1);
         openSlots.insert (index >= 0 ? index : s);   // l'effet ajouté s'ouvre (les autres restent comme ils sont : plusieurs effets ouverts à la fois)
+        if (design::on()) paletteOpen = false;
         if (onEffectAdded) onEffectAdded (type);
         rebuild();
     }
@@ -4482,6 +4639,7 @@ private:
     juce::OwnedArray<SlotCard> cards;
     std::array<int, fxs::numSlots> lastTypes {};
     juce::Rectangle<int> paletteTitle, chainTitle, chainArea;
+    fold::Set folds;
     int paletteBottom = 0;
     int repaintTick = 0, chainTop = 280, dropY = 0;
     std::set<int> openSlots { 0 };   // effets ouverts (plusieurs à la fois)
@@ -4521,9 +4679,9 @@ public:
     {
         auto r = getLocalBounds().toFloat().reduced (0.5f);
         g.setColour (down ? colour.withAlpha (0.35f) : (isMouseOver() ? Palette::panel2.brighter (0.1f) : Palette::panel2));
-        g.fillRoundedRectangle (r, 9.0f);
+        dz::fillRR (g, r, 9.0f);
         g.setColour (down ? colour : Palette::line);
-        g.drawRoundedRectangle (r, 9.0f, 1.0f);
+        dz::drawRR (g, r, 9.0f, 1.0f);
         g.setColour (colour);
         g.setFont (uiFont (11.5f, juce::Font::bold));
         g.drawText (topText, r.removeFromTop (r.getHeight() * 0.42f).withTrimmedTop (5.0f), juce::Justification::centred);
@@ -4661,7 +4819,7 @@ public:
     {
         auto area = getLocalBounds().toFloat();
         g.setColour (Palette::panel2.withAlpha (0.5f));
-        g.fillRoundedRectangle (area, 8.0f);
+        dz::fillRR (g, area, 8.0f);
         drawGrid (g, area);
         for (int i = 0; i < (int) proc.prog.chords.size(); ++i)
         {
@@ -4670,10 +4828,10 @@ public:
             const auto accent = c.outside ? Palette::peach : Palette::mint;
             const bool sel = i == selected;
             g.setColour (sel ? accent.withAlpha (0.35f) : accent.withAlpha (0.14f));
-            g.fillRoundedRectangle (cell, 7.0f);
+            dz::fillRR (g, cell, 7.0f);
             g.setColour (sel ? accent : accent.withAlpha (0.55f));
-            g.drawRoundedRectangle (cell, 7.0f, sel ? 1.6f : 1.0f);
-            g.fillRoundedRectangle (cell.withLeft (cell.getRight() - 4.0f).reduced (0.0f, cell.getHeight() * 0.3f), 2.0f);   // poignée
+            dz::drawRR (g, cell, 7.0f, sel ? 1.6f : 1.0f);
+            dz::fillRR (g, cell.withLeft (cell.getRight() - 4.0f).reduced (0.0f, cell.getHeight() * 0.3f), 2.0f);   // poignée
 
             auto t = cell.reduced (5.0f, 4.0f);
             if (big)
@@ -4950,7 +5108,7 @@ public:
                 const bool hit = n == heardNote;
                 g.setGradientFill (juce::ColourGradient (hit ? Palette::mint.darker (0.2f) : juce::Colour (0xff3a3a44), 0.0f, key.getY(),
                                                          hit ? Palette::mint.darker (0.5f) : juce::Colour (0xff121216), key.getRight(), key.getY(), false));
-                g.fillRoundedRectangle (key, 1.5f);
+                dz::fillRR (g, key, 1.5f);
                 g.setColour (juce::Colours::white.withAlpha (hit ? 0.3f : 0.12f));
                 g.fillRect (key.withHeight (1.0f).reduced (1.0f, 0.0f));
             }
@@ -4970,7 +5128,7 @@ public:
         {
             const float w = (float) getWidth() - keysW, L = (float) proc.prog.lengthBeats;
             g.setColour (Palette::text.withAlpha (0.35f));
-            g.fillRoundedRectangle (keysW + (float) viewStart() / L * w, rollH() - 4.0f, (float) viewLen() / L * w, 3.0f, 1.5f);
+            dz::fillRR (g, keysW + (float) viewStart() / L * w, rollH() - 4.0f, (float) viewLen() / L * w, 3.0f, 1.5f);
         }
         g.setColour (Palette::line);
         g.drawRect (area, 1.0f);
@@ -5183,6 +5341,7 @@ public:
 
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
+        if (wheel::passToPage (*this, e, w)) return;
         // comme FL : molette = monter / descendre, Maj + molette = défiler dans le temps,
         // Ctrl + molette = zoom horizontal, Ctrl + Maj + molette = zoom vertical, Alt + molette sur une note = vélocité
         const float d = std::abs (w.deltaY) >= std::abs (w.deltaX) ? w.deltaY : w.deltaX;
@@ -5391,7 +5550,7 @@ public:
         if (on || over)
         {
             g.setColour (on ? acc.withAlpha (0.20f) : Palette::text.withAlpha (0.06f));
-            g.fillRoundedRectangle (r, 3.0f);
+            dz::fillRR (g, r, 3.0f);
         }
         if (on)
         {
@@ -5399,7 +5558,10 @@ public:
             g.fillRect (r.getX() + 3.0f, r.getBottom() - 2.0f, r.getWidth() - 6.0f, 2.0f);
         }
         const auto ink = on ? acc.brighter (Palette::light ? -0.3f : 0.25f) : Palette::text.withAlpha (over ? 0.95f : 0.72f);
-        auto ic = r.removeFromLeft (r.getHeight()).reduced (6.5f);
+        // le nom ne rentre pas en entier : icône seule, centrée (le nom reste dans l'infobulle) plutôt qu'un nom coupé
+        const auto font = uiFont (12.0f, on ? juce::Font::bold : juce::Font::plain);
+        const bool iconOnly = r.getWidth() - r.getHeight() - 4.0f < (float) juce::GlyphArrangement::getStringWidthInt (font, getButtonText());
+        auto ic = (iconOnly ? r.withSizeKeepingCentre (r.getHeight(), r.getHeight()) : r.removeFromLeft (r.getHeight())).reduced (6.5f);
         if (down) ic = ic.translated (0.0f, 1.0f);
         juce::Path p;
         const float x = ic.getX(), y = ic.getY(), w = ic.getWidth(), h = ic.getHeight();
@@ -5407,7 +5569,7 @@ public:
         {
             case 0: p.startNewSubPath (x + 1, y + h - 1); p.lineTo (x + w - 3, y + 3); p.lineTo (x + w - 1, y + 5); p.lineTo (x + 3, y + h - 1); p.closeSubPath(); break;   // crayon
             case 1: p.addEllipse (x + 1, y + h * 0.5f, w * 0.45f, h * 0.45f); p.startNewSubPath (x + w * 0.4f, y + h * 0.6f); p.lineTo (x + w - 1, y + 1); break;          // pinceau
-            case 2: p.addRoundedRectangle (x + 1, y + h * 0.35f, w - 2, h * 0.45f, 2.0f); p.startNewSubPath (x + w * 0.45f, y + h * 0.35f); p.lineTo (x + w * 0.45f, y + h * 0.8f); break;   // gomme
+            case 2: dz::addRR (p, x + 1, y + h * 0.35f, w - 2, h * 0.45f, 2.0f); p.startNewSubPath (x + w * 0.45f, y + h * 0.35f); p.lineTo (x + w * 0.45f, y + h * 0.8f); break;   // gomme
             case 3: p.startNewSubPath (x + w * 0.5f, y); p.lineTo (x + w * 0.5f, y + h); p.addTriangle (x + w * 0.5f, y + h * 0.15f, x + w, y + h * 0.5f, x + w * 0.5f, y + h * 0.5f); break;   // couteau
             case 4: { const float dl[] = { 3.0f, 2.0f }; juce::Path q; q.addRectangle (ic.reduced (1.0f)); juce::PathStrokeType (1.4f).createDashedStroke (p, q, dl, 2); break; }   // sélection
             case 5: p.startNewSubPath (x, y + h - 1); p.quadraticTo (x + w * 0.4f, y + h - 1, x + w * 0.55f, y + h * 0.3f); p.lineTo (x + w, y + h * 0.3f); break;   // slide
@@ -5416,8 +5578,9 @@ public:
         g.setColour (ink);
         if (icon == 4) g.fillPath (p);
         else g.strokePath (p, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setFont (uiFont (12.0f, on ? juce::Font::bold : juce::Font::plain));
-        g.drawFittedText (getButtonText(), r.reduced (2.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
+        if (iconOnly) return;
+        g.setFont (font);
+        g.drawFittedText (getButtonText(), r.reduced (2.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, 1, 1.0f);
     }
 
 private:
@@ -5484,6 +5647,7 @@ public:
         layArp.onClick    = [this] { proc.genSettings.arp    = layArp.getToggleState();    proc.renderGuide(); };
         generate.setColour (juce::TextButton::buttonColourId, Palette::mint.withAlpha (0.25f));
         generate.setTooltip (fr ("Nouvelle progression complète dans cette ambiance"));
+        generate.getProperties().set ("primary", true);   // refonte : l'action principale de la page
         generate.onClick = [this] { proc.regenerateGuide (true); selectedChord = -1; selectionChanged(); };
         listen.onClick = [this] { proc.previewGuide (! proc.isPreviewing()); };
         surprise.setColour (juce::TextButton::buttonColourId, Palette::peach.withAlpha (0.25f));
@@ -5792,7 +5956,7 @@ public:
             g.setColour (proc.isRecordArmed() ? Palette::pink : Palette::dim);
             g.drawText (rs, kbRecStatus, juce::Justification::centredLeft, true);
         }
-        drawCard (g, genCard.getUnion (editorCard), fr ("GÉNÉRER & ÉDITER LA PROGRESSION"), Palette::mint);
+        drawCard (g, genCard.getUnion (editorCard), design::on() ? fr ("Piano roll") : fr ("GÉNÉRER & ÉDITER LA PROGRESSION"), Palette::mint);
         g.setColour (Palette::line);
         g.drawHorizontalLine (editorCard.getY(), (float) editorCard.getX() + 14.0f, (float) editorCard.getRight() - 14.0f);
         if (roll.isVisible() && ! toolBtns.isEmpty())
@@ -5800,14 +5964,14 @@ public:
             // cadre du piano roll : barre d'outils + grille d'un seul bloc (comme une fenêtre de FL)
             auto fr0 = toolBtns.getFirst()->getBounds().getUnion (roll.getBounds()).withLeft (roll.getX()).withRight (roll.getRight()).expanded (6, 6).toFloat();
             g.setColour (juce::Colours::black.withAlpha (Palette::light ? 0.06f : 0.25f));
-            g.fillRoundedRectangle (fr0.translated (0.0f, 2.0f), 6.0f);
+            dz::fillRR (g, fr0.translated (0.0f, 2.0f), 6.0f);
             g.setColour (Palette::panel2.darker (Palette::light ? 0.03f : 0.25f));
-            g.fillRoundedRectangle (fr0, 6.0f);
+            dz::fillRR (g, fr0, 6.0f);
             auto bar = fr0.withBottom ((float) roll.getY() - 3.0f);
             g.setGradientFill (juce::ColourGradient (Palette::panel2.brighter (Palette::light ? 0.0f : 0.06f), 0.0f, bar.getY(), Palette::panel2.darker (0.1f), 0.0f, bar.getBottom(), false));
-            g.fillRoundedRectangle (bar.reduced (1.0f), 5.0f);
+            dz::fillRR (g, bar.reduced (1.0f), 5.0f);
             g.setColour (Palette::line);
-            g.drawRoundedRectangle (fr0, 6.0f, 1.0f);
+            dz::drawRR (g, fr0, 6.0f, 1.0f);
             g.drawHorizontalLine ((int) bar.getBottom(), fr0.getX(), fr0.getRight());
         }
 
@@ -5859,7 +6023,7 @@ public:
         // panneau de l'accord sélectionné
         auto e = editPanel;
         g.setColour (Palette::panel2.withAlpha (0.5f));
-        g.fillRoundedRectangle (e.toFloat(), 10.0f);
+        dz::fillRR (g, e.toFloat(), 10.0f);
         auto head = e.reduced (14, 8).removeFromTop (20).withTrimmedRight (455);
         if (juce::isPositiveAndBelow (selectedChord, (int) proc.prog.chords.size()))
         {
@@ -5907,10 +6071,10 @@ public:
     {
         const int gap = 10;
         // générateur et piano roll dans le même bloc : on génère puis on retouche juste en dessous
-        genCard = r.removeFromTop (ui::flat() ? 214 : 160);
-        layoutGenerator();
-        editorCard = r.removeFromTop (ui::flat() ? 474 : 610);
-        auto ed = editorCard.reduced (14, 6).withTrimmedTop (6);
+        genCard = r.removeFromTop (design::on() ? 0 : (ui::flat() ? 214 : 160));   // refonte : le générateur est dans le panneau de gauche
+        if (! design::on()) layoutGenerator();
+        editorCard = r.removeFromTop (design::on() ? designEditorH() : (ui::flat() ? 474 : 610));
+        auto ed = editorCard.reduced (14, 6).withTrimmedTop (design::on() ? 34 : 6);
         {
             // export vers FL directement sous le piano roll (pastilles à glisser + dossier)
             auto ex = ed.removeFromBottom (40);
@@ -5919,10 +6083,14 @@ public:
             exportText = {};
             detachExport.setBounds (ex.removeFromRight (32).withSizeKeepingCentre (32, 26));
             ex.removeFromRight (6);
-            openFolder.setBounds (ex.removeFromRight (120).withSizeKeepingCentre (120, 30));
-            ex.removeFromRight (6);
-            exportAll.setBounds (ex.removeFromRight (150).withSizeKeepingCentre (150, 30));
-            ex.removeFromRight (10);
+            // fenêtre étroite : « Ouvrir le dossier » laisse sa place pour que les pastilles .mid gardent leur nom en entier
+            const int chipMin = 4 * 156;
+            const bool roomForFolder = ! design::on() || ex.getWidth() - 126 - 160 >= chipMin;
+            const bool roomForExport = true;   // (l'export dans le dossier reste toujours là)
+            openFolder.setVisible (roomForFolder);
+            exportAll.setVisible (roomForExport);
+            if (roomForFolder) { openFolder.setBounds (ex.removeFromRight (120).withSizeKeepingCentre (120, 30)); ex.removeFromRight (6); }
+            if (roomForExport) { exportAll.setBounds (ex.removeFromRight (150).withSizeKeepingCentre (150, 30)); ex.removeFromRight (10); }
             const int cw = (ex.getWidth() - 3 * 6) / 4;
             for (auto* c : { &chipChords, &chipBass, &chipArp, &chipAll }) { c->setBounds (ex.removeFromLeft (cw).withSizeKeepingCentre (cw, 34)); ex.removeFromLeft (6); }
             status.setBounds ({});
@@ -5933,7 +6101,9 @@ public:
         lane.big = false;
         {
             auto tb = ed.removeFromTop (32);
-            for (auto* b : toolBtns) { b->setVisible (true); b->setBounds (tb.removeFromLeft (78)); tb.removeFromLeft (3); }
+            // fenêtre étroite : les outils rétrécissent (icône seule, le nom reste dans l infobulle) pour que tout tienne
+            const int toolW = juce::jlimit (32, 78, (tb.getWidth() - 8 - 92 - 8 - 66 - 58) / juce::jmax (1, toolBtns.size()) - 3);
+            for (auto* b : toolBtns) { b->setVisible (true); b->setBounds (tb.removeFromLeft (toolW)); tb.removeFromLeft (3); if (b->getTooltip().isEmpty()) b->setTooltip (b->getButtonText()); }
             tb.removeFromLeft (8);
             snapBox.setVisible (true);
             snapBox.setBounds (tb.removeFromLeft (92).reduced (0, 2));
@@ -5953,7 +6123,7 @@ public:
             resetNotes.setVisible (proc.notesEdited);
             ed.removeFromTop (6);
             roll.setVisible (true);
-            roll.setBounds (ed.removeFromTop (ui::flat() ? 330 : 288));
+            roll.setBounds (ed.removeFromTop (design::on() ? juce::jmax (200, ed.getHeight() - 4) : (ui::flat() ? 330 : 288)));
         }
         emptyHint.setBounds ((roll.isVisible() ? roll.getBounds() : lane.getBounds()).withSizeKeepingCentre (560, 60));
         emptyHint.toFront (false);
@@ -6194,6 +6364,45 @@ public:
     {
         if (ui::flat())
         {
+            if (design::on())
+            {
+                // refonte : 1re rangée = les 3 choix essentiels + le gros bouton « Générer » au bout (l'œil finit dessus),
+                // 2e rangée = ce qui est joué, 3e rangée = les réglages fins, plus discrets
+                if (! genSpice.isHFill()) { genSpice.makeHFill(); genVariety.makeHFill(); }
+                detachGen.setBounds (genCard.getRight() - 46, genCard.getY() + 8, 32, 26);
+                {
+                    auto tr = juce::Rectangle<int> (genCard.getRight() - 46 - 8 - 330, genCard.getY() + 8, 330, 26);
+                    tasteBtn.setBounds (tr.removeFromRight (120)); tr.removeFromRight (4);
+                    dislikeBtn.setBounds (tr.removeFromRight (110)); tr.removeFromRight (4);
+                    likeBtn.setBounds (tr);
+                }
+                auto gm = genCard.reduced (14, 10).withTrimmedTop (30);
+                auto row1 = gm.removeFromTop (50);
+                auto act = row1.removeFromRight (juce::jmin (330, row1.getWidth() / 3));
+                listen.setBounds (act.removeFromRight (96).withSizeKeepingCentre (96, 36).translated (0, 7));
+                act.removeFromRight (8);
+                generate.setBounds (act.withSizeKeepingCentre (act.getWidth(), 44).translated (0, 4));
+                row1.removeFromRight (16);
+                const int w1 = (row1.getWidth() - 2 * 10) / 3;
+                mood.setBounds (row1.removeFromLeft (w1)); row1.removeFromLeft (10);
+                bars.setBounds (row1.removeFromLeft (w1)); row1.removeFromLeft (10);
+                rich.setBounds (row1);
+                gm.removeFromTop (12);
+                auto row2 = gm.removeFromTop (36);
+                layChords.setBounds (row2.removeFromLeft (116)); row2.removeFromLeft (6);
+                layBass.setBounds (row2.removeFromLeft (100));   row2.removeFromLeft (6);
+                layArp.setBounds (row2.removeFromLeft (126));    row2.removeFromLeft (16);
+                hostPlay.setBounds (row2.removeFromLeft (juce::jmin (220, row2.getWidth() / 2)));
+                surprise.setBounds (row2.removeFromRight (150));
+                gm.removeFromTop (12);
+                auto row3 = gm.removeFromTop (36);
+                genReg.setBounds (row3.removeFromRight (160).withTrimmedTop (-12));
+                row3.removeFromRight (12);
+                genSpice.setBounds (row3.removeFromLeft ((row3.getWidth() - 12) / 2));
+                row3.removeFromLeft (12);
+                genVariety.setBounds (row3);
+                return;
+            }
             // V3 : 3 rangées aérées — réglages, puis parties + boutons d'action, puis les 2 grandes barres à remplir
             if (! genSpice.isHFill()) { genSpice.makeHFill(); genVariety.makeHFill(); }
             detachGen.setBounds (genCard.getRight() - 46, genCard.getY() + 8, 32, 26);
@@ -6277,10 +6486,17 @@ public:
     static constexpr int collapsedH = 46;
     inline static std::array<bool, 3> sectionOpen { false, true, false };
     std::function<void()> onLayoutChanged;
+    // refonte : le piano roll (outils, vélocités et export compris) tient en entier dans la fenêtre, quelle que soit sa taille
+    int designEditorH() const
+    {
+        if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+            if (vp->getHeight() > 200) return juce::jmax (420, vp->getHeight() - 6);
+        return 630;
+    }
     int layoutHeight() const
     {
         if (ui::flat())
-            return 214 + 474 + 10 + (sectionOpen[1] ? 300 : collapsedH) + 10 + (sectionOpen[0] ? 250 : collapsedH)
+            return (design::on() ? designEditorH() : 214 + 474) + 10 + (sectionOpen[1] ? 300 : collapsedH) + 10 + (sectionOpen[0] ? 250 : collapsedH)
                  + 10 + (sectionOpen[2] ? 226 : collapsedH) + 16;
         return 160 + 610
              + 10 + (sectionOpen[1] ? 150 + 10 + 110 + 10 + 214 : collapsedH)
@@ -6330,7 +6546,7 @@ private:
         g.strokePath (chev, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         g.setColour (Palette::dim);
         g.setFont (uiFont (12.0f));
-        g.drawText (open ? fr ("Fermer") : hint + juce::String::fromUTF8 ("  ·  ") + fr ("Ouvrir"),
+        g.drawText (open ? fr ("Fermer") : (design::on() ? fr ("Ouvrir") : hint + juce::String::fromUTF8 ("  ·  ") + fr ("Ouvrir")),
                     juce::Rectangle<int> (h.getX(), card.getY() + 12, h.getWidth() - 20, 20), juce::Justification::centredRight, true);
     }
 
@@ -6592,7 +6808,7 @@ public:
         addAndMakeVisible (scroller);
         content.onLayoutChanged = [this] { scroller.setContentHeight (content.layoutHeight()); };
     }
-    void resized() override { scroller.setBounds (getLocalBounds()); }
+    void resized() override { scroller.setBounds (getLocalBounds()); scroller.setContentHeight (content.layoutHeight()); }   // (refonte : la hauteur du piano roll suit la fenêtre)
     void tick() { content.tick(); }
     ChordMidiContent content;
 
@@ -6619,7 +6835,7 @@ public:
     {
         auto r = getLocalBounds().toFloat();
         g.setColour (Palette::bg.withAlpha (0.55f));
-        g.fillRoundedRectangle (r, 8.0f);
+        dz::fillRR (g, r, 8.0f);
 
         const double now = proc.arpViewNow.load();
         const double span = 4.0;   // 1 mesure visible
@@ -6688,7 +6904,7 @@ public:
             if (heldNow[(size_t) k] || soundingNow[(size_t) k])
             {
                 g.setColour ((heldNow[(size_t) k] ? Palette::peach : Palette::lavender).withAlpha (heldNow[(size_t) k] ? 0.9f : 0.55f));
-                g.fillRoundedRectangle (juce::Rectangle<float> (keys.getX(), yOf (k), keys.getWidth(), rowH - 0.5f).reduced (0.0f, rowH > 4.0f ? 0.5f : 0.0f), 2.0f);
+                dz::fillRR (g, juce::Rectangle<float> (keys.getX(), yOf (k), keys.getWidth(), rowH - 0.5f).reduced (0.0f, rowH > 4.0f ? 0.5f : 0.0f), 2.0f);
             }
             if (pc == 0 && rowH >= 7.0f)
             {
@@ -6715,8 +6931,8 @@ public:
             const bool live = b.b >= now - 1.0e-9;
             const auto c = live ? Palette::lavender.brighter (0.35f) : Palette::lavender;
             g.setColour (c.withAlpha (0.35f + 0.6f * juce::jlimit (0.0f, 1.0f, b.vel)));
-            g.fillRoundedRectangle (box, juce::jmin (3.0f, rowH * 0.3f));
-            if (live) { g.setColour (juce::Colours::white.withAlpha (0.55f)); g.drawRoundedRectangle (box, juce::jmin (3.0f, rowH * 0.3f), 1.0f); }
+            dz::fillRR (g, box, juce::jmin (3.0f, rowH * 0.3f));
+            if (live) { g.setColour (juce::Colours::white.withAlpha (0.55f)); dz::drawRR (g, box, juce::jmin (3.0f, rowH * 0.3f), 1.0f); }
         }
         g.restoreState();
         g.setColour (Palette::peach.withAlpha (0.8f));
@@ -6740,6 +6956,7 @@ private:
 class ArpPage : public juce::Component
 {
 public:
+    friend class VariantEditor;   // refonte : interrupteur, gamme, style et presets dans le panneau de gauche
     explicit ArpPage (VariantProcessor& p) : proc (p)
     {
         // tout le contenu est dans une zone qu'on peut faire défiler (menu « Plus d'options » ouvert = page plus haute)
@@ -6812,11 +7029,16 @@ public:
     // hauteur du contenu : la page défile quand elle ne tient pas dans la fenêtre
     // cases de la page (déplaçables) : 0 arpège, 1 plus d'options, 2 motif, 3 en direct, 4 prise
     enum { secMain = 0, secMore, secMotif, secLive, secTake, numSecs };
-    int sectionHeight (int id) const
+    // refonte : cases qui s'ouvrent / se ferment (l'arpège et le motif ouverts de base, en direct et prise fermés)
+    static const char* foldKey (int id) { switch (id) { case secMain: return "arp.main"; case secMotif: return "arp.motif"; case secLive: return "arp.live"; case secTake: return "arp.take"; default: return nullptr; } }
+    static bool foldDefault (int id) { return id == secMain || id == secMotif; }
+    bool sectionClosed (int id) const { return design::on() && foldKey (id) != nullptr && ! fold::Set::open (foldKey (id), foldDefault (id)); }
+    int sectionHeight (int id) const { return sectionClosed (id) ? fold::headerH : fullSectionHeight (id); }
+    int fullSectionHeight (int id) const
     {
         switch (id)
         {
-            case secMain:  return 262;
+            case secMain:  return design::on() ? 206 : 262;
             case secMore:  return 26 + (moreOpen ? 6 + 124 : 0);
             case secMotif: return 190;
             case secLive:  return 170;
@@ -6827,11 +7049,12 @@ public:
 
     void paintBody (juce::Graphics& g)
     {
+        folds.paintClosed (g);   // refonte : cases fermées
         drawCard (g, mainCard, fr ("ARPÈGE  ·  synchronisé au tempo de FL Studio"), Palette::lavender);
         if (moreOpen) drawCard (g, moreCard, fr ("PLUS D'OPTIONS"), Palette::lavender);
         drawCard (g, seqCard, fr ("MOTIF"), Palette::lavender);   // (le texte long passait sous les boutons)
         drawCard (g, vizCard, fr ("EN DIRECT  ·  les notes de l'arpège"), Palette::lavender);
-        if (ui::flat())
+        if (ui::flat() && ! design::on())
         {
             // V3 : un peu de relief et de vie — reflet de couleur en haut des cases, escalier qui monte au pas de l'arpège
             for (auto card : { mainCard, seqCard, vizCard })
@@ -6839,7 +7062,7 @@ public:
                 if (card.isEmpty()) continue;
                 const auto cf = card.toFloat();
                 g.setGradientFill (juce::ColourGradient (Palette::lavender.withAlpha (0.13f), cf.getX(), cf.getY(), Palette::pink.withAlpha (0.0f), cf.getX(), cf.getY() + 80.0f, false));
-                g.fillRoundedRectangle (cf.withHeight (juce::jmin (80.0f, cf.getHeight())), 6.0f);
+                dz::fillRR (g, cf.withHeight (juce::jmin (80.0f, cf.getHeight())), 6.0f);
             }
             const bool on = proc.getParam ("arpOn") > 0.5f;
             const int cur = proc.arpeggiator.currentStep.load();
@@ -6850,8 +7073,8 @@ public:
                 const float h = 5.0f + k * 2.2f;
                 auto b = juce::Rectangle<float> (st.getRight() - (8 - k) * 13.0f, st.getBottom() - h, 9.0f, h);
                 g.setColour (lit ? Palette::pink : Palette::lavender.withAlpha (on ? 0.55f : 0.22f));
-                g.fillRoundedRectangle (b, 2.0f);
-                if (lit) { g.setColour (Palette::pink.withAlpha (0.3f)); g.fillRoundedRectangle (b.expanded (3.0f), 4.0f); }
+                dz::fillRR (g, b, 2.0f);
+                if (lit) { g.setColour (Palette::pink.withAlpha (0.3f)); dz::fillRR (g, b.expanded (3.0f), 4.0f); }
             }
             g.setColour (on ? Palette::mint : Palette::dim);
             g.setFont (uiFont (14.0f, juce::Font::bold));
@@ -6885,13 +7108,23 @@ public:
     void layoutBody()
     {
         auto r = body.getLocalBounds();
+        if (design::on()) folds.begin (body, [this] { resized(); body.repaint(); });
         for (int i = 0; i < numSecs; ++i)
         {
             const int id = cards.order[(size_t) i];
+            const auto full = r.withHeight (fullSectionHeight (id));
             auto rect = r.removeFromTop (sectionHeight (id));
-            layoutSection (id, rect);
+            if (design::on() && foldKey (id) != nullptr)
+            {
+                static const char* titles[] = { "Arpège", "", "MOTIF", "EN DIRECT", "PRISE" };
+                layoutSection (id, full);
+                if (sectionClosed (id)) { for (auto* cr : { &mainCard, &seqCard, &vizCard }) if (full.contains (cr->getCentre())) *cr = {}; cards.rects[(size_t) id] = rect; }
+                folds.place (foldKey (id), fr (titles[id]), foldDefault (id), full);
+            }
+            else layoutSection (id, rect);
             r.removeFromTop (10);
         }
+        if (design::on()) folds.end();
         r.removeFromTop (2);
         hintArea = r.reduced (4, 0);
         body.repaint();
@@ -6905,12 +7138,14 @@ public:
         mainCard = rect;
         cards.rects[(size_t) id] = mainCard;
         auto m = mainCard.reduced (14, 10).withTrimmedTop (22);
+        if (! design::on()) {
         auto row1 = m.removeFromTop (48);
         arpOn.setBounds (row1.removeFromLeft (180).withTrimmedTop (16)); row1.removeFromLeft (gap);   // (« gap » : espacement entre les réglages)
         key.setBounds (row1.removeFromLeft (70));     row1.removeFromLeft (gap);
         scale.setBounds (row1.removeFromLeft (210));  row1.removeFromLeft (gap);
         style.setBounds (row1);
         m.removeFromTop (8);
+        }
         auto row2 = m.removeFromTop (48);
         {
             // les 5 listes se partagent la largeur (la page est plus étroite avec la colonne d'effets)
@@ -6958,11 +7193,14 @@ public:
             auto st = seqCard.reduced (12, 6).removeFromTop (26);
             detachSeq.setBounds (st.removeFromRight (30));
             st.removeFromRight (6);
+            if (! design::on())
+            {
             randAll.setBounds (st.removeFromRight (150));
             st.removeFromRight (6);
             randPattern.setBounds (st.removeFromRight (150));
             st.removeFromRight (6);
             presetBtn.setBounds (st.removeFromRight (170));
+            }
             seq.setBounds (seqCard.reduced (16, 12).withTrimmedTop (30));
             return;
         }
@@ -6979,6 +7217,7 @@ public:
 
     // glisser une case par son titre / clic droit sur le titre
     CardOrder cards { "arp", numSecs };
+    fold::Set folds;
     struct CardDragger : public juce::MouseListener
     {
         explicit CardDragger (ArpPage& o) : p (o) {}
@@ -7009,7 +7248,7 @@ private:
         std::function<void (juce::Graphics&)> onPaint;
         void paint (juce::Graphics& g) override { if (onPaint) onPaint (g); }
     } body;
-    juce::Viewport scrollView;
+    wheel::LatchViewport scrollView;
 
 public:
     ParamToggle arpOn   { proc.apvts, "arpOn", fr ("Activer l'arpège"), Palette::lavender, fr ("Les notes tenues sont jouées une par une, en rythme") };
@@ -7117,11 +7356,11 @@ public:
     {
         auto b = getLocalBounds().toFloat().reduced (1.0f);
         juce::Path border, dashed;
-        border.addRoundedRectangle (b, 12.0f);
+        dz::addRR (border, b, 12.0f);
         const float dashes[] = { 6.0f, 5.0f };
         juce::PathStrokeType (1.5f).createDashedStroke (dashed, border, dashes, 2);
         g.setColour (over ? Palette::peach.withAlpha (0.1f) : Palette::panel2.withAlpha (0.4f));
-        g.fillRoundedRectangle (b, 12.0f);
+        dz::fillRR (g, b, 12.0f);
         g.setColour (over ? Palette::peach : Palette::line.brighter (0.4f));
         g.fillPath (dashed);
         g.setColour (Palette::text);
@@ -7153,7 +7392,7 @@ public:
     {
         auto area = getLocalBounds().toFloat();
         g.setColour (Palette::panel2.withAlpha (0.4f));
-        g.fillRoundedRectangle (area, 10.0f);
+        dz::fillRR (g, area, 10.0f);
         const auto r = proc.getAnalysis();
         if (r.midi.empty())
         {
@@ -7177,7 +7416,7 @@ public:
             auto rect = juce::Rectangle<float> ((float) (n.start / len * area.getWidth()), area.getHeight() - (float) (n.pitch - lo + 1) * rh,
                                                 juce::jmax (2.0f, (float) (n.length / len * area.getWidth()) - 1.0f), juce::jmax (2.0f, rh - 1.0f));
             g.setColour (Palette::peach.withAlpha (0.4f + 0.6f * n.vel));
-            g.fillRoundedRectangle (rect, 2.0f);
+            dz::fillRR (g, rect, 2.0f);
         }
         if (proc.isPreviewing())
         {
@@ -7192,11 +7431,11 @@ private:
 class ToolsContent : public juce::Component
 {
 public:
-    static inline const int contentHeight = (ui::level >= 2 ? 190 : 380) + SlicerCard::preferredHeight;   // interface optimisée : cartes tempo / tonalité plus basses
+    static inline const int contentHeight = (ui::level >= 2 ? 190 : 380) + SlicerCard::preferredHeight + LinkGrabBar::preferredHeight + 12;   // interface optimisée : cartes tempo / tonalité plus basses
 
     explicit ToolsContent (VariantProcessor& p) : proc (p)
     {
-        for (auto* c : std::initializer_list<juce::Component*> { &drop, &layerBox, &analyseLayer, &applyKey, &slicerCard })
+        for (auto* c : std::initializer_list<juce::Component*> { &drop, &layerBox, &analyseLayer, &applyKey, &slicerCard, &grabBar })
             addAndMakeVisible (c);
 
         drop.text = fr ("Glisse un sample ici (ou clique) : tempo, tonalité et découpe en tranches d'un coup");
@@ -7236,6 +7475,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        folds.paintClosed (g);   // refonte : cases fermées
         const auto r = proc.getAnalysis();
         drawCard (g, sourceCard, fr ("TON SAMPLE"), Palette::peach);
         drawCard (g, tempoCard, fr ("TEMPO"), Palette::blue);
@@ -7271,9 +7511,9 @@ public:
         {
             auto bar = t.removeFromTop (22).withTrimmedTop (8).withWidth (160).toFloat();
             g.setColour (Palette::line);
-            g.fillRoundedRectangle (bar, 3.0f);
+            dz::fillRR (g, bar, 3.0f);
             g.setColour (Palette::blue);
-            g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jmax (0.05f, r.bpmConfidence)), 3.0f);
+            dz::fillRR (g, bar.withWidth (bar.getWidth() * juce::jmax (0.05f, r.bpmConfidence)), 3.0f);
             g.setColour (Palette::dim);
             g.setFont (uiFont (12.5f));
             g.drawText (fr ("fiabilité") + juce::String::fromUTF8 ("  ·  ") + fr ("moitié / double : ") + juce::String (r.bpm / 2, 1) + " / " + juce::String (r.bpm * 2, 1),
@@ -7294,12 +7534,66 @@ public:
 
     }
 
+    // refonte : hauteur réelle (cases ouvertes / fermées)
+    std::function<void()> onHeightChanged;
+    int currentHeight() const
+    {
+        if (! design::on()) return contentHeight;
+        auto h = [] (const char* k, bool def, int full) { return fold::Set::open (k, def) ? full : fold::headerH; };
+        return h ("smp.link", false, LinkGrabBar::preferredHeight) + 12 + h ("smp.analyse", true, 156) + 12 + h ("smp.slicer", true, SlicerCard::preferredHeight) + 12;
+    }
+
     void resized() override
     {
+        if (design::on())
+        {
+            // refonte : 3 cases qui s'ouvrent / se ferment — lien (fermé de base), analyse du sample, slicer
+            folds.begin (*this, [this] { resized(); repaint(); if (onHeightChanged) onHeightChanged(); });
+            int y = 0;
+            const int W = getWidth();
+            {
+                const juce::Rectangle<int> full { 0, y, W, LinkGrabBar::preferredHeight };
+                grabBar.setBounds (full);
+                folds.place ("smp.link", fr ("Télécharger depuis un lien"), false, full);
+                y += (fold::Set::open ("smp.link", false) ? full.getHeight() : fold::headerH) + 12;
+            }
+            {
+                const juce::Rectangle<int> full { 0, y, W, 156 };
+                auto row = full;
+                sourceCard = row.removeFromLeft (row.getWidth() * 50 / 100);
+                row.removeFromLeft (12);
+                tempoCard = row.removeFromLeft ((row.getWidth() - 12) * 42 / 100);
+                row.removeFromLeft (12);
+                keyCard = row;
+                auto s = sourceCard.reduced (14, 10).withTrimmedTop (24);
+                auto right = s.removeFromRight (juce::jmin (180, s.getWidth() / 2));
+                drop.setBounds (s.withTrimmedRight (10));
+                infoArea = right.removeFromTop (28);
+                right.removeFromTop (4);
+                layerBox.setBounds (right.removeFromTop (30));
+                right.removeFromTop (6);
+                analyseLayer.setBounds (right.removeFromTop (32));
+                applyKey.setBounds (keyCard.reduced (14, 12).removeFromBottom (32));
+                for (auto& a : arrows) a.setVisible (false);
+                const bool o = fold::Set::open ("smp.analyse", true);
+                if (! o) sourceCard = tempoCard = keyCard = infoArea = {};
+                folds.place ("smp.analyse", fr ("TON SAMPLE"), true, full);
+                y += (o ? full.getHeight() : fold::headerH) + 12;
+            }
+            {
+                const juce::Rectangle<int> full { 0, y, W, SlicerCard::preferredHeight };
+                slicerCard.setBounds (full);
+                folds.place ("smp.slicer", "Slicer", true, full);
+            }
+            folds.end();
+            return;
+        }
         if (ui::level >= 2)
         {
             // V2 / V3 : sample, tempo et tonalité sur une seule rangée (le résultat de l'analyse à côté du son), le slicer dessous
             auto r = getLocalBounds();
+            grabBar.setBounds (r.removeFromTop (LinkGrabBar::preferredHeight));   // télécharger depuis un lien : tout en haut du Sampler
+            r.removeFromTop (12);
             auto row = r.removeFromTop (156);
             sourceCard = row.removeFromLeft (row.getWidth() * 50 / 100);
             row.removeFromLeft (12);
@@ -7321,6 +7615,8 @@ public:
             return;
         }
         auto r = getLocalBounds();
+        grabBar.setBounds (r.removeFromTop (LinkGrabBar::preferredHeight));
+        r.removeFromTop (12);
         const auto& order = CardMover::order ("toolsOrder", 3);
         for (int bi = 0; bi < 3; ++bi)   // cartes déplaçables avec les flèches ▲ ▼ (ordre mémorisé)
         {
@@ -7366,10 +7662,12 @@ private:
 
     VariantProcessor& proc;
     AudioDropZone drop;
+    LinkGrabBar grabBar { proc };
     juce::ComboBox layerBox;
     juce::TextButton analyseLayer { fr ("Utiliser cette couche") }, applyKey { fr ("Appliquer au plugin") };
     juce::Rectangle<int> sourceCard, tempoCard, keyCard, infoArea;
     CardArrows arrows[3];
+    fold::Set folds;
 
 public:
     SlicerCard slicerCard { proc };
@@ -7380,8 +7678,12 @@ public:
 class ToolsPage : public juce::Component
 {
 public:
-    explicit ToolsPage (VariantProcessor& p) : content (p), scroller (content, ToolsContent::contentHeight) { addAndMakeVisible (scroller); }
-    void resized() override { scroller.setBounds (getLocalBounds()); }
+    explicit ToolsPage (VariantProcessor& p) : content (p), scroller (content, content.currentHeight())
+    {
+        addAndMakeVisible (scroller);
+        content.onHeightChanged = [this] { scroller.setContentHeight (content.currentHeight()); };
+    }
+    void resized() override { scroller.setBounds (getLocalBounds()); scroller.setContentHeight (content.currentHeight()); }
     void tick() { content.tick(); }
     ToolsContent content;
 

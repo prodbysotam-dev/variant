@@ -55,7 +55,7 @@ public:
     {
         auto r = getLocalBounds().toFloat();
         g.setColour (Palette::panel.withAlpha (0.6f));
-        g.fillRoundedRectangle (r, 10.0f);
+        dz::fillRR (g, r, 10.0f);
         const float total = (float) (numCards * (cardH + gap));
         float o = std::fmod (offset, total);
         if (o < 0.0f) o += total;
@@ -226,11 +226,12 @@ private:
     void head (juce::Graphics& g, juce::Rectangle<float>& c, const juce::String& title, juce::Colour accent)
     {
         g.setColour (Palette::panel);
-        g.fillRoundedRectangle (c, 9.0f);
+        dz::fillRR (g, c, 9.0f);
         g.setColour (accent.withAlpha (0.35f));
-        g.drawRoundedRectangle (c.reduced (0.5f), 9.0f, 1.0f);
+        dz::drawRR (g, c.reduced (0.5f), 9.0f, 1.0f);
         auto h = c.reduced (10.0f, 8.0f).removeFromTop (18.0f);
         g.setColour (accent);
+        if (design::on()) { g.setFont (uiFont (14.0f, juce::Font::bold)); g.drawText (headTitle (title), h, juce::Justification::centredLeft, true); c = c.reduced (10.0f, 8.0f).withTrimmedTop (24.0f); return; }
         g.setFont (uiFont (14.0f, juce::Font::bold).withExtraKerningFactor (0.06f));
         g.drawText (title.toUpperCase(), h, juce::Justification::centredLeft, true);
         c = c.reduced (10.0f, 8.0f).withTrimmedTop (24.0f);
@@ -241,7 +242,7 @@ private:
     {
         auto sw = r.withSizeKeepingCentre (juce::jmin (r.getWidth(), 120.0f), 30.0f);
         g.setColour (on ? accent : Palette::text.withAlpha (0.12f));
-        g.fillRoundedRectangle (sw, 15.0f);
+        dz::fillRR (g, sw, 15.0f);
         const float kx = on ? sw.getRight() - 27.0f : sw.getX() + 3.0f;
         g.setColour (on ? Palette::bg : Palette::text.withAlpha (0.7f));
         g.fillEllipse (kx, sw.getY() + 3.0f, 24.0f, 24.0f);
@@ -272,7 +273,7 @@ private:
                     const float hh = juce::jmax (1.5f, v * half);
                     const auto col = Palette::mint.interpolatedWith (Palette::pink, (float) b / numBands).withAlpha (0.4f + 0.6f * v);
                     g.setColour (col);
-                    g.fillRoundedRectangle (c.getX() + b * bw + 0.6f, cy - hh, juce::jmax (1.0f, bw - 1.2f), hh * 2.0f, 1.5f);
+                    dz::fillRR (g, c.getX() + b * bw + 0.6f, cy - hh, juce::jmax (1.0f, bw - 1.2f), hh * 2.0f, 1.5f);
                 }
                 break;
             }
@@ -318,7 +319,7 @@ private:
                     {
                         const bool on = proc.keyboardState.isNoteOnForChannels (0xffff, n);
                         g.setColour (on ? Palette::blue : Palette::keyWhite.withAlpha (0.85f));
-                        g.fillRoundedRectangle (c.getX() + wi * ww + 0.5f, c.getY() + 10.0f, ww - 1.0f, c.getHeight() - 10.0f, 2.0f);
+                        dz::fillRR (g, c.getX() + wi * ww + 0.5f, c.getY() + 10.0f, ww - 1.0f, c.getHeight() - 10.0f, 2.0f);
                         ++wi;
                     }
                 wi = 0;
@@ -327,7 +328,7 @@ private:
                     if (! juce::MidiMessage::isMidiNoteBlack (n)) { ++wi; continue; }
                     const bool on = proc.keyboardState.isNoteOnForChannels (0xffff, n);
                     g.setColour (on ? Palette::pink : Palette::keyBlack);
-                    g.fillRoundedRectangle (c.getX() + wi * ww - ww * 0.32f, c.getY() + 10.0f, ww * 0.64f, (c.getHeight() - 10.0f) * 0.6f, 1.5f);
+                    dz::fillRR (g, c.getX() + wi * ww - ww * 0.32f, c.getY() + 10.0f, ww * 0.64f, (c.getHeight() - 10.0f) * 0.6f, 1.5f);
                 }
                 break;
             }
@@ -365,7 +366,7 @@ private:
                     const float hgt = steps.getHeight() * (0.35f + 0.65f * (float) ((i * 5 + 3) % n) / (n - 1));
                     const bool lit = on && i == cur;
                     g.setColour (lit ? Palette::pink : Palette::lavender.withAlpha (on ? 0.55f : 0.18f));
-                    g.fillRoundedRectangle (steps.getX() + i * sw + 2.0f, steps.getBottom() - hgt, sw - 4.0f, hgt, 3.0f);
+                    dz::fillRR (g, steps.getX() + i * sw + 2.0f, steps.getBottom() - hgt, sw - 4.0f, hgt, 3.0f);
                 }
                 bigSwitch (g, c, on, Palette::lavender);
                 break;

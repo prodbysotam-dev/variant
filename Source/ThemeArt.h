@@ -303,7 +303,7 @@ namespace themeart
             {
                 const float x = k < 2 ? b.getX() + 14.0f + k * 22.0f : b.getRight() - 30.0f - (k - 2) * 22.0f;
                 g.setColour (ink (0xff4f9a6a, 0.12f, a));
-                g.fillRoundedRectangle (x, b.getY(), 12.0f, H, 6.0f);
+                dz::fillRR (g, x, b.getY(), 12.0f, H, 6.0f);
                 g.setColour (ink (0xff25302a, 0.2f, a));
                 for (float y = b.getY() + 40.0f + k * 17.0f; y < b.getBottom(); y += 90.0f) g.fillRect (x - 1.0f, y, 14.0f, 3.0f);
             }
@@ -341,7 +341,7 @@ namespace themeart
                 {
                     const bool on = ((i + row * 3) % 4 == 0) || (row == 2 && i % 2 == 1);
                     g.setColour (on ? ink (0xffff9b3d, 0.14f, a) : ink (0xffdde3e8, 0.04f, a));
-                    g.fillRoundedRectangle (b.getX() + 20.0f + i * 24.0f, b.getBottom() - 120.0f + row * 26.0f, 20.0f, 22.0f, 3.0f);
+                    dz::fillRR (g, b.getX() + 20.0f + i * 24.0f, b.getBottom() - 120.0f + row * 26.0f, 20.0f, 22.0f, 3.0f);
                 }
             return;
         }
@@ -359,7 +359,7 @@ namespace themeart
             {
                 const float y = b.getBottom() - 30.0f - row * 30.0f, x0 = b.getX() + rr.nextFloat() * W * 0.3f;
                 g.setColour (ink (name == "Cubase" ? 0xff4a90e2 : 0xff4b8bf5, 0.08f, a));
-                g.fillRoundedRectangle (x0, y, W * 0.4f, 24.0f, 4.0f);
+                dz::fillRR (g, x0, y, W * 0.4f, 24.0f, 4.0f);
                 g.setColour (ink (0xffffffff, 0.08f, a));
                 for (int i = 0; i < 60; ++i) { const float hh = std::abs (std::sin (i * 0.7f + row)) * 9.0f; g.fillRect (x0 + 4.0f + i * (W * 0.4f - 8.0f) / 60.0f, y + 12.0f - hh, 1.5f, hh * 2.0f); }
             }
@@ -381,7 +381,7 @@ namespace themeart
             {
                 const float x = b.getX() + 20.0f + i * 34.0f;
                 g.setColour (ink (0xffe3e8ef, 0.05f, a)); g.fillRect (x + 12.0f, b.getBottom() - 170.0f, 4.0f, 150.0f);
-                g.setColour (ink (0xff3db3e3, 0.12f, a)); g.fillRoundedRectangle (x + 4.0f, b.getBottom() - 60.0f - 80.0f * rr.nextFloat(), 20.0f, 10.0f, 2.0f);
+                g.setColour (ink (0xff3db3e3, 0.12f, a)); dz::fillRR (g, x + 4.0f, b.getBottom() - 60.0f - 80.0f * rr.nextFloat(), 20.0f, 10.0f, 2.0f);
             }
             return;
         }

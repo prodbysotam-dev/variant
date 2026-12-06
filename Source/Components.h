@@ -7,6 +7,85 @@
 using APVTS = juce::AudioProcessorValueTreeState;
 
 //==============================================================================
+// Molette : elle fait défiler toute la page, où que soit la souris. Un potard, le piano roll ou une courbe
+// ne prennent la molette que si la souris est posée dessus depuis un instant (et pas pendant qu'on défile).
+namespace wheel
+{
+    inline double now() { return juce::Time::getMillisecondCounterHiRes(); }
+    inline double& lastPageScroll() { static double t = -1.0e9; return t; }
+    inline juce::Component*& hovered() { static juce::Component* c = nullptr; return c; }
+    inline double& hoverSince() { static double t = 0.0; return t; }
+    // le dernier réglage cliqué (tant que la souris reste dessus) : lui seul prend la molette sans touche
+    inline juce::Component*& armed() { static juce::Component* c = nullptr; return c; }
+
+    // à poser sur la fenêtre : retient sur quoi la souris est arrivée, et quand
+    struct HoverTracker : public juce::MouseListener
+    {
+        void mouseEnter (const juce::MouseEvent& e) override { hovered() = e.eventComponent; hoverSince() = now(); }
+        void mouseExit (const juce::MouseEvent& e) override
+        {
+            if (hovered() == e.eventComponent) hovered() = nullptr;
+            if (armed() == e.eventComponent) armed() = nullptr;
+        }
+        void mouseDown (const juce::MouseEvent& e) override { armed() = e.eventComponent; }
+    };
+
+    // une page au-dessus peut-elle encore défiler ?
+    inline bool pageCanScroll (juce::Component& c)
+    {
+        for (auto* p = c.getParentComponent(); p != nullptr; p = p->getParentComponent())
+            if (auto* vp = dynamic_cast<juce::Viewport*> (p))
+                if (vp->canScrollVertically()) return true;
+        return false;
+    }
+
+    // vrai = la molette est passée à la page (le composant ne doit rien faire).
+    // Règle : dans une page qui défile, la molette fait défiler (jamais de potard « attrapé » en passant) :
+    //  - avec Ctrl / Cmd / Alt / Maj : toujours le réglage ;
+    //  - le réglage qu on vient de cliquer (souris toujours dessus) : le réglage ;
+    //  - pavé tactile / Magic Mouse / inertie (Mac surtout) : toujours la page ;
+    //  - molette classique : le réglage seulement si la souris s est posée dessus et que la page ne défilait pas juste avant.
+    //    Un défilement qui bute en bas de page compte encore comme un défilement (avant : au bout de 0,65 s le potard
+    //    sous la souris se mettait à tourner).
+    inline bool passToPage (juce::Component& c, const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+    {
+        if (e.mods.isCtrlDown() || e.mods.isAltDown() || e.mods.isShiftDown() || e.mods.isCommandDown()) return false;   // molette + touche : toujours pour le réglage
+        if (! pageCanScroll (c)) return false;
+        const bool isArmed = armed() != nullptr && (armed() == &c || c.isParentOf (armed()));
+        bool toPage;
+        if (w.isInertial) toPage = true;
+        else if (isArmed) toPage = false;
+       #if JUCE_MAC
+        else toPage = true;   // Mac : pavé tactile et souris défilent la page ; clic sur le réglage (ou Cmd + molette) pour le régler
+       #else
+        else if (w.isSmooth) toPage = true;
+        else
+        {
+            const bool scrolling = now() - lastPageScroll() < 650.0;
+            const bool settled = (hovered() == &c || (hovered() != nullptr && c.isParentOf (hovered()))) && now() - hoverSince() > 380.0;
+            toPage = scrolling || ! settled;
+        }
+       #endif
+        if (! toPage) return false;
+        lastPageScroll() = now();   // le geste continue : la molette reste sur la page même si elle ne peut plus descendre
+        c.juce::Component::mouseWheelMove (e, w);   // remonte jusqu'à la page
+        return true;
+    }
+
+    // zone qui défile : note l'heure de chaque défilement (pour que la molette reste sur la page)
+    struct LatchViewport : public juce::Viewport
+    {
+        void visibleAreaChanged (const juce::Rectangle<int>& r) override
+        {
+            if (r.getY() != lastY) { lastPageScroll() = now(); lastY = r.getY(); }
+            juce::Viewport::visibleAreaChanged (r);
+        }
+        int lastY = 0;
+    };
+}
+
+
+//==============================================================================
 // Clic droit sur n'importe quel réglage : automatisation dans FL Studio
 // - le menu de FL pour ce paramètre (« Create automation clip », « Link to controller »…) quand FL le fournit
 // - « Créer un clip d'automation » : le réglage devient le « dernier réglage touché » de FL, puis
@@ -202,7 +281,7 @@ struct CardOrder
             else { const auto& r = rects[(size_t) order[(size_t) dropIndex]]; y = r.getY() - 5; }
             const auto& any = rects[(size_t) dragging];
             g.setColour (Palette::peach);
-            g.fillRoundedRectangle ((float) any.getX(), (float) y - 1.5f, (float) any.getWidth(), 3.0f, 1.5f);
+            dz::fillRR (g, (float) any.getX(), (float) y - 1.5f, (float) any.getWidth(), 3.0f, 1.5f);
         }
     }
 
@@ -254,6 +333,143 @@ struct CardOrderMouse : public juce::MouseListener
     std::function<void()> onChanged;
 };
 
+//==============================================================================
+// Refonte : chaque fenêtre (case) d'une page s'ouvre et se ferme par son titre.
+// Fermée = juste son titre et « Ouvrir › » ; les moins importantes sont fermées de base. État gardé par version.
+namespace fold
+{
+    constexpr int headerH = 46;
+    inline juce::String settingKey (const juce::String& k) { return "fold.d" + juce::String (design::id) + "." + k; }
+    // version A : au chargement du plugin, chaque case reprend son état de base (closeAll) :
+    // les essentielles ouvertes, les secondaires fermées (même si on les avait ouvertes la dernière fois)
+    inline bool isOpen (const juce::String& k, bool def) { return library::settings().getBoolValue (settingKey (k), def); }
+    inline void closeAll()
+    {
+        auto& st = library::settings();
+        const auto pre = settingKey ({});
+        const auto keys = st.getAllProperties().getAllKeys();
+        for (auto& k : keys) if (k.startsWith (pre)) st.removeValue (k);
+        st.saveIfNeeded();
+    }
+    inline void setOpen (const juce::String& k, bool o) { library::settings().setValue (settingKey (k), o); library::settings().saveIfNeeded(); }
+
+    // le titre d'une case : clic = ouvrir / fermer (transparent, ne dessine que le repère)
+    class Toggle : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        juce::String key, title;
+        bool def = true, open = true;
+        std::function<void()> onToggle;
+        void paint (juce::Graphics& g) override
+        {
+            auto r = getLocalBounds().toFloat();
+            const auto col = isMouseOver() ? Palette::text : Palette::dim;
+            g.setColour (col);
+            if (! open)
+            {
+                // fermée : « Ouvrir › » à droite, comme une ligne de liste
+                auto t = r.removeFromRight (110.0f).withTrimmedRight (16.0f);
+                g.setFont (uiFont (13.0f));
+                auto chev = t.removeFromRight (12.0f);
+                juce::Path p; const auto c = chev.getCentre();
+                p.startNewSubPath (c.x - 2.5f, c.y - 5.0f); p.lineTo (c.x + 2.5f, c.y); p.lineTo (c.x - 2.5f, c.y + 5.0f);
+                g.setColour (Palette::blue);
+                g.strokePath (p, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.setColour (col);
+                g.drawText (fr ("Ouvrir"), t.withTrimmedRight (6.0f), juce::Justification::centredRight);
+            }
+            else
+            {
+                // ouverte : petit chevron vers le bas juste après le titre (le titre se clique pour refermer)
+                auto chev = r.removeFromRight (22.0f);
+                juce::Path p; const auto c = chev.getCentre();
+                p.startNewSubPath (c.x - 5.0f, c.y - 2.0f); p.lineTo (c.x, c.y + 3.0f); p.lineTo (c.x + 5.0f, c.y - 2.0f);
+                g.strokePath (p, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+        }
+        void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+        void mouseExit (const juce::MouseEvent&) override { repaint(); }
+        void mouseUp (const juce::MouseEvent& e) override
+        {
+            if (! getLocalBounds().contains (e.getPosition())) return;
+            setOpen (key, ! open);
+            if (onToggle) onToggle();
+        }
+    };
+
+    // ce qui est dans « area » sort de l'écran (une case fermée) — les boutons de titre restent
+    inline void stash (juce::Component& parent, juce::Rectangle<int> area)
+    {
+        for (auto* c : parent.getChildren())
+            if (dynamic_cast<Toggle*> (c) == nullptr && area.contains (c->getBounds().getCentre()))
+                c->setBounds (c->getBounds().translated (-100000, 0));
+    }
+
+    // les cases d'une page
+    struct Set
+    {
+        juce::OwnedArray<Toggle> toggles;
+        std::vector<juce::Rectangle<int>> closedHeaders;
+        std::vector<juce::String> closedTitles;
+        int used = 0;
+        juce::Component* host = nullptr;
+        std::function<void()> onToggle;
+
+        // (la fonction n'est donnée qu'une fois : on ne la remplace pas pendant qu'un clic l'exécute)
+        void begin (juce::Component& h, std::function<void()> changed) { host = &h; if (! onToggle) onToggle = std::move (changed); used = 0; closedHeaders.clear(); closedTitles.clear(); stripRects.clear(); stripTitles.clear(); }
+        static bool open (const juce::String& k, bool def) { return isOpen (k, def); }
+        // à appeler APRÈS avoir placé le contenu de la case dans « full » : la case fermée est rangée
+        void place (const juce::String& k, const juce::String& title, bool def, juce::Rectangle<int> full, int xOff = 0, int titleX = 14)
+        {
+            if (host == nullptr) return;
+            const bool o = isOpen (k, def);
+            if (! o) { stash (*host, full); closedHeaders.push_back (full.withHeight (headerH)); closedTitles.push_back (title); }
+            if (used >= toggles.size())
+            {
+                auto* nt = toggles.add (new Toggle());
+                nt->onToggle = [this]
+                {
+                    // après le clic (le Set vit dans « host » : si host a disparu entre-temps, on ne fait rien)
+                    juce::MessageManager::callAsync ([this, h = juce::Component::SafePointer<juce::Component> (host)] { if (h != nullptr && onToggle) onToggle(); });
+                };
+                host->addAndMakeVisible (nt);
+            }
+            auto* t = toggles[used++];
+            t->key = k; t->title = title; t->def = def; t->open = o;
+            t->setTooltip (o ? fr ("Fermer") : fr ("Ouvrir"));
+            const int tw = juce::GlyphArrangement::getStringWidthInt (headFont(), headTitle (title)) + titleX + 30;
+            t->setBounds (o ? juce::Rectangle<int> (full.getX() + xOff, full.getY(), juce::jmin (full.getWidth() - xOff, tw), 36) : full.withHeight (headerH));
+            t->setVisible (true);
+            t->toFront (false);
+            t->repaint();
+        }
+        // rangée de cases sous un petit titre (ex. page Synthé : « Oscillateur et filtre ») : renvoie la hauteur prise
+        std::vector<juce::Rectangle<int>> stripRects;
+        std::vector<juce::String> stripTitles;
+        int strip (const juce::String& k, const juce::String& title, bool def, juce::Rectangle<int> area, int contentH, const std::function<void (juce::Rectangle<int>)>& lay)
+        {
+            const bool o = isOpen (k, def);
+            const auto st = area.withHeight (28);
+            const auto content = area.withTrimmedTop (32).withHeight (contentH);
+            lay (content);
+            if (o) { stripRects.push_back (st); stripTitles.push_back (title); }
+            // (fermée : la rangée est rangée et remplacée par une case-titre « Ouvrir › »)
+            place (k, title, def, o ? content : area.withHeight (contentH + 32), 0, 0);
+            if (o && used > 0) toggles[used - 1]->setBounds (st.withWidth (juce::jmin (st.getWidth(), juce::GlyphArrangement::getStringWidthInt (headFont(), headTitle (title)) + 30)));
+            return o ? 32 + contentH : headerH;
+        }
+        void end() { for (int i = used; i < toggles.size(); ++i) toggles[i]->setVisible (false); }
+        // à dessiner dans paint() : la case fermée (juste son titre)
+        void paintClosed (juce::Graphics& g) const
+        {
+            for (size_t i = 0; i < closedHeaders.size(); ++i) drawCard (g, closedHeaders[i], closedTitles[i], Palette::blue);
+            g.setColour (Palette::text);
+            g.setFont (headFont());
+            for (size_t i = 0; i < stripRects.size(); ++i) g.drawText (headTitle (stripTitles[i]), stripRects[i], juce::Justification::centredLeft, true);
+        }
+    };
+}
+
 // majuscules avec les accents (« Réverb » -> « RÉVERB » : toUpperCase de Windows laisse le é en minuscule)
 inline juce::String upperFr (const juce::String& s)
 {
@@ -296,14 +512,14 @@ struct RecDot : public juce::TextButton
         const float rr = juce::jmin (r.getHeight() * 0.5f, 5.0f);
         const bool on = getToggleState();
         g.setColour (on ? red.withAlpha (down ? 0.75f : 0.9f) : Palette::text.withAlpha (over ? 0.12f : 0.07f));
-        g.fillRoundedRectangle (r, rr);
+        dz::fillRR (g, r, rr);
         auto txt = getButtonText().trimCharactersAtStart (juce::String::fromUTF8 ("●■ ")).trim();
         const auto font = uiFont (14.5f, juce::Font::bold);
         const float tw = (float) juce::GlyphArrangement::getStringWidthInt (font, txt);
         auto inner = r.withSizeKeepingCentre (juce::jmin (r.getWidth() - 8.0f, tw + 20.0f), r.getHeight());
         auto mark = inner.removeFromLeft (11.0f).withSizeKeepingCentre (10.0f, 10.0f);
         inner.removeFromLeft (9.0f);
-        if (on) { g.setColour (juce::Colours::white); g.fillRoundedRectangle (mark.reduced (0.5f), 2.0f); }
+        if (on) { g.setColour (juce::Colours::white); dz::fillRR (g, mark.reduced (0.5f), 2.0f); }
         else { g.setColour (red.withAlpha (0.75f + 0.25f * pulse)); g.fillEllipse (mark); }
         g.setColour (on ? juce::Colours::white : Palette::text.withAlpha (isEnabled() ? 0.95f : 0.4f));
         g.setFont (font);
@@ -322,7 +538,14 @@ struct KnobSlider : public juce::Slider
     void mouseDown (const juce::MouseEvent& e) override
     {
         if (e.mods.isPopupMenu() && onRightClick) { onRightClick(); return; }
+        // D : Ctrl ou Maj en glissant = réglage fin (5 fois plus précis)
+        if (design::orbit()) setMouseDragSensitivity ((e.mods.isCtrlDown() || e.mods.isShiftDown()) ? 1250 : 250);
         juce::Slider::mouseDown (e);
+    }
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+    {
+        if (wheel::passToPage (*this, e, w)) return;
+        juce::Slider::mouseWheelMove (e, w);
     }
 };
 
@@ -665,7 +888,7 @@ protected:
         if (n == getRoot())
         {
             g.setColour (Palette::peach.darker (0.15f));
-            g.fillRoundedRectangle (area.reduced (4.0f, 0.0f).removeFromBottom (18.0f).removeFromTop (5.0f), 2.5f);
+            dz::fillRR (g, area.reduced (4.0f, 0.0f).removeFromBottom (18.0f).removeFromTop (5.0f), 2.5f);
         }
     }
 
@@ -675,7 +898,7 @@ protected:
         if (n == getRoot())
         {
             g.setColour (Palette::peach);
-            g.fillRoundedRectangle (area.reduced (3.0f, 0.0f).removeFromBottom (10.0f).removeFromTop (4.0f), 2.0f);
+            dz::fillRR (g, area.reduced (3.0f, 0.0f).removeFromBottom (10.0f).removeFromTop (4.0f), 2.0f);
         }
     }
 
@@ -740,8 +963,8 @@ public:
                 // case creusée, plus claire tous les 4 pas (on lit les temps)
                 g.setGradientFill (juce::ColourGradient (Palette::text.withAlpha (strong ? 0.08f : 0.05f), 0.0f, cell.getY(),
                                                          Palette::text.withAlpha (0.015f), 0.0f, cell.getBottom(), false));
-                g.fillRoundedRectangle (cell, 7.0f);
-                if (! active) { g.setColour (Palette::bg.withAlpha (0.5f)); g.fillRoundedRectangle (cell, 7.0f); }
+                dz::fillRR (g, cell, 7.0f);
+                if (! active) { g.setColour (Palette::bg.withAlpha (0.5f)); dz::fillRR (g, cell, 7.0f); }
                 if (level > 0.0f)
                 {
                     auto bar = cell.reduced (4.0f);
@@ -749,20 +972,20 @@ public:
                     if (playing)   // halo du pas joué
                     {
                         g.setColour (accent.withAlpha (0.25f + 0.35f * pulse));
-                        g.fillRoundedRectangle (bar.expanded (4.0f), 8.0f);
+                        dz::fillRR (g, bar.expanded (4.0f), 8.0f);
                     }
                     g.setGradientFill (juce::ColourGradient (accent.brighter (playing ? 0.5f : 0.15f).withAlpha (active ? 1.0f : 0.3f), 0.0f, bar.getY(),
                                                              accent.darker (0.35f).withAlpha (active ? 0.95f : 0.25f), 0.0f, bar.getBottom(), false));
-                    g.fillRoundedRectangle (bar, 5.0f);
+                    dz::fillRR (g, bar, 5.0f);
                     g.setColour (juce::Colours::white.withAlpha (active ? 0.28f : 0.08f));   // reflet en haut de la barre
-                    g.fillRoundedRectangle (bar.withHeight (juce::jmin (5.0f, bar.getHeight() * 0.3f)).reduced (3.0f, 1.0f), 2.0f);
+                    dz::fillRR (g, bar.withHeight (juce::jmin (5.0f, bar.getHeight() * 0.3f)).reduced (3.0f, 1.0f), 2.0f);
                     if (strong && active)   // petite étoile sur les accents
                     {
                         juce::Path st; st.addStar ({ bar.getCentreX(), bar.getY() + 12.0f }, 4, 2.0f, 5.0f, 0.0f);
                         g.setColour (juce::Colours::white.withAlpha (0.7f)); g.fillPath (st);
                     }
                 }
-                if (playing) { g.setColour (Palette::text.withAlpha (0.9f)); g.drawRoundedRectangle (cell.reduced (0.5f), 7.0f, 2.0f); }
+                if (playing) { g.setColour (Palette::text.withAlpha (0.9f)); dz::drawRR (g, cell.reduced (0.5f), 7.0f, 2.0f); }
                 g.setColour (playing ? Palette::text : Palette::text.withAlpha (active ? (strong ? 0.85f : 0.55f) : 0.25f));
                 g.setFont (uiFont (14.0f, strong ? juce::Font::bold : juce::Font::plain));
                 g.drawText (juce::String (i + 1), cell.withY (cell.getBottom() + 2.0f).withHeight (16.0f), juce::Justification::centred);
@@ -777,20 +1000,20 @@ public:
             const bool active = i < numSteps;
 
             g.setColour (Palette::panel2.withAlpha (active ? 1.0f : 0.4f));
-            g.fillRoundedRectangle (cell, 5.0f);
+            dz::fillRR (g, cell, 5.0f);
 
             if (level > 0.0f)
             {
                 auto bar = cell.reduced (3.0f);
                 bar = bar.removeFromBottom (bar.getHeight() * level);
                 g.setColour ((i % 4 == 0 ? Palette::pink : Palette::lavender).withAlpha (active ? 0.9f : 0.25f));
-                g.fillRoundedRectangle (bar, 3.0f);
+                dz::fillRR (g, bar, 3.0f);
             }
 
             if (arpOn && i == cur)
             {
                 g.setColour (Palette::text);
-                g.drawRoundedRectangle (cell.reduced (0.5f), 5.0f, 1.5f);
+                dz::drawRR (g, cell.reduced (0.5f), 5.0f, 1.5f);
             }
 
             g.setColour (Palette::dim.withAlpha (active ? 0.8f : 0.3f));
@@ -862,9 +1085,9 @@ public:
     {
         auto r = getLocalBounds().toFloat().reduced (0.5f);
         g.setColour (isMouseOver() ? colour.withAlpha (0.28f) : colour.withAlpha (0.16f));
-        g.fillRoundedRectangle (r, 8.0f);
+        dz::fillRR (g, r, 8.0f);
         g.setColour (colour.withAlpha (0.8f));
-        g.drawRoundedRectangle (r, 8.0f, 1.0f);
+        dz::drawRR (g, r, 8.0f, 1.0f);
 
         // icône "poignée"
         g.setColour (colour);
@@ -874,7 +1097,7 @@ public:
 
         g.setColour (Palette::text);
         g.setFont (uiFont (14.0f));
-        g.drawText (text, r.withTrimmedLeft (28.0f), juce::Justification::centredLeft);
+        g.drawFittedText (text, r.withTrimmedLeft (28.0f).withTrimmedRight (4.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.72f);   // le nom en entier (un peu resserré si besoin), jamais coupé
     }
 
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
@@ -934,7 +1157,7 @@ public:
         const bool on = proc.getParam ("metroOn") > 0.5f;
         auto r = getLocalBounds().toFloat().reduced (1.0f);
         g.setColour (on ? Palette::peach.withAlpha (0.85f) : Palette::panel2);
-        g.fillRoundedRectangle (r, 8.0f);
+        dz::fillRR (g, r, 8.0f);
         g.setColour (on ? Palette::bg : Palette::text.withAlpha (0.85f));
         // petit métronome : trapèze + aiguille
         const auto c = r.getCentre();

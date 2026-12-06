@@ -3,6 +3,7 @@
 #include "PluginProcessor.h"
 #include "LookAndFeel.h"
 #include "Components.h"
+#include "LinkGrab.h"
 
 inline juce::Colour sliceColour (int i)
 {
@@ -59,7 +60,7 @@ public:
     {
         auto area = getLocalBounds().toFloat();
         g.setColour (over ? Palette::peach.withAlpha (0.12f) : Palette::panel2.withAlpha (0.45f));
-        g.fillRoundedRectangle (area, 10.0f);
+        dz::fillRR (g, area, 10.0f);
 
         auto s = proc.getSliceSound();
         if (s == nullptr || s->data == nullptr)
@@ -144,10 +145,12 @@ public:
         if (ra > 0.0f) g.fillRect (0.0f, top, juce::jmin (w, ra), h);
         if (rb < w) g.fillRect (juce::jmax (0.0f, rb), top, w - juce::jmax (0.0f, rb), h);
 
-        // repères
+        // repères ; l'étiquette (n° + note) seulement si elle tient avant le repère suivant (sinon le n° seul, sinon rien)
+        const auto labelFont = uiFont (11.5f, juce::Font::bold);
         for (int i = 0; i < s->count(); ++i)
         {
             const float x = xOf (s->starts[(size_t) i]);
+            const float room = (i + 1 < s->count() ? xOf (s->starts[(size_t) i + 1]) : w) - x - 8.0f;
             if (x < -2.0f || x > w + 2.0f) continue;
             const bool sel = i == selected;
             g.setColour (sel ? Palette::peach : Palette::text.withAlpha (i == dragIndex ? 1.0f : 0.7f));
@@ -155,9 +158,11 @@ public:
             juce::Path tri;
             tri.addTriangle (x, top, x + 9.0f, top, x, top + 9.0f);
             g.fillPath (tri);
-            g.setFont (uiFont (11.5f, juce::Font::bold));
-            g.drawText (juce::String (i + 1) + "  " + slicer::noteLabel (i),
-                        juce::Rectangle<float> (x + 4.0f, top + h - 18.0f, 60.0f, 16.0f), juce::Justification::centredLeft, false);
+            g.setFont (labelFont);
+            auto label = juce::String (i + 1) + "  " + slicer::noteLabel (i);
+            if (juce::GlyphArrangement::getStringWidth (labelFont, label) > room) label = juce::String (i + 1);
+            if (juce::GlyphArrangement::getStringWidth (labelFont, label) <= room || sel)
+                g.drawText (label, juce::Rectangle<float> (x + 4.0f, top + h - 18.0f, 60.0f, 16.0f), juce::Justification::centredLeft, false);
         }
 
         if (proc.sliceZoneMode)   // « Mes chops » : fin de chaque zone + zone en train d'être tracée
@@ -192,11 +197,14 @@ public:
             g.fillRect (juce::Rectangle<float> (x - 1.0f, top, 2.0f, h));
         }
 
-        g.setColour (Palette::dim);
-        g.setFont (uiFont (12.0f));
-        juce::String info = s->name + juce::String::fromUTF8 ("  ·  ") + juce::String (d.getNumSamples() / s->rate, 2) + " s  ·  " + juce::String (s->count()) + " " + fr ("tranches");
-        if (viewB - viewA < d.getNumSamples()) info << "  ·  zoom x" << juce::String ((double) d.getNumSamples() / juce::jmax (1, viewB - viewA), 1);
-        g.drawText (info, getLocalBounds().reduced (10, 4).withTrimmedTop ((int) rulerH).removeFromTop (16), juce::Justification::centredRight, true);
+        // le nom, la durée et le nombre de tranches sont déjà écrits au-dessus : ici, seulement le zoom (quand il y en a un)
+        if (viewB - viewA < d.getNumSamples())
+        {
+            g.setColour (Palette::text.withAlpha (0.8f));
+            g.setFont (uiFont (12.0f, juce::Font::bold));
+            g.drawText ("zoom x" + juce::String ((double) d.getNumSamples() / juce::jmax (1, viewB - viewA), 1),
+                        getLocalBounds().reduced (10, 4).withTrimmedTop ((int) rulerH).removeFromTop (16), juce::Justification::centredRight, true);
+        }
     }
 
     void mouseDown (const juce::MouseEvent& e) override
@@ -349,6 +357,7 @@ public:
 
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wd) override
     {
+        if (wheel::passToPage (*this, e, wd)) return;
         auto s = proc.getSliceSound();
         if (s == nullptr) return;
         const int len = s->data->getNumSamples();
@@ -548,28 +557,113 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
-// touche du clavier d'ordinateur qui joue le chop i (même ordre que l'éditeur : rangée du haut, du milieu, du bas, puis les chiffres),
-// lue dans la disposition du clavier de la personne (AZERTY, QWERTY, QWERTZ…)
+// Touches du clavier d'ordinateur qui jouent les pads du Sampler, selon la LANGUE de Variant :
+// français = AZERTY, anglais / chinois = QWERTY (US), allemand = QWERTZ, espagnol, italien, portugais = ABNT2 (Brésil),
+// japonais = JIS, russe = ЙЦУКЕН. 4 rangées de 12, dans l'ordre du clavier : rangée du haut (pads 1-12), du milieu (13-24),
+// du bas, puis les chiffres (pads de la banque suivante). « _ » = pas de touche à cette place.
+// La touche jouée : celle qui porte l'étiquette du pad sur ton clavier ; sinon (chiffres en AZERTY, touche morte…)
+// la touche à cette position physique.
 #if JUCE_WINDOWS
 extern "C" __declspec(dllimport) unsigned int __stdcall MapVirtualKeyW (unsigned int uCode, unsigned int uMapType);
+extern "C" __declspec(dllimport) short __stdcall VkKeyScanW (wchar_t ch);
 #endif
-inline juce::String chopKeyLabel (int i)
+namespace padkeys
 {
+    constexpr int count = 48;
+    inline int lang() { return juce::jlimit (0, 8, (int) i18n::current().load()); }
+
+    // positions physiques (codes de touche PC) des 48 places, selon la forme du clavier
+    inline unsigned scan (int i, int l = -1)
+    {
+        if (l < 0) l = lang();
+        static const unsigned iso[count]  = { 0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1A,0x1B,
+                                              0x1E,0x1F,0x20,0x21,0x22,0x23,0x24,0x25,0x26,0x27,0x28,0x2B,
+                                              0x56,0x2C,0x2D,0x2E,0x2F,0x30,0x31,0x32,0x33,0x34,0x35,0,
+                                              0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0A,0x0B,0x0C,0x0D };
+        static const unsigned ansi[count] = { 0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1A,0x1B,
+                                              0x1E,0x1F,0x20,0x21,0x22,0x23,0x24,0x25,0x26,0x27,0x28,0x2B,
+                                              0x2C,0x2D,0x2E,0x2F,0x30,0x31,0x32,0x33,0x34,0x35,0,0,
+                                              0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0A,0x0B,0x0C,0x0D };
+        static const unsigned jis[count]  = { 0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1A,0x1B,
+                                              0x1E,0x1F,0x20,0x21,0x22,0x23,0x24,0x25,0x26,0x27,0x28,0x2B,
+                                              0x2C,0x2D,0x2E,0x2F,0x30,0x31,0x32,0x33,0x34,0x35,0x73,0,
+                                              0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0A,0x0B,0x0C,0x0D };
+        static const unsigned abnt[count] = { 0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1A,0x1B,
+                                              0x1E,0x1F,0x20,0x21,0x22,0x23,0x24,0x25,0x26,0x27,0x28,0x2B,
+                                              0x56,0x2C,0x2D,0x2E,0x2F,0x30,0x31,0x32,0x33,0x34,0x35,0x73,
+                                              0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0A,0x0B,0x0C,0x0D };
+        if (! juce::isPositiveAndBelow (i, count)) return 0;
+        switch (l)
+        {
+            case 1: case 7: case 8: return ansi[i];   // anglais (US), chinois, russe
+            case 6:  return jis[i];                   // japonais
+            case 5:  return abnt[i];                  // portugais (Brésil)
+            default: return iso[i];                   // français, espagnol, allemand, italien
+        }
+    }
+
+    // étiquettes (ce qui est écrit sur la touche) ; mac = autres caractères que donne la même touche sur un Mac
+    inline const juce::StringArray& labels (int l, bool macAlt = false)
+    {
+        static const char* rows[9][4] = {
+            { "A Z E R T Y U I O P ^ $", "Q S D F G H J K L M Ù *", "< W X C V B N , ; : ! _", "1 2 3 4 5 6 7 8 9 0 ) =" },   // français
+            { "Q W E R T Y U I O P [ ]", "A S D F G H J K L ; ' \\", "Z X C V B N M , . / _ _", "1 2 3 4 5 6 7 8 9 0 - =" },  // anglais
+            { "Q W E R T Y U I O P ` +", "A S D F G H J K L Ñ ´ Ç", "< Z X C V B N M , . - _", "1 2 3 4 5 6 7 8 9 0 ' ¡" },   // espagnol
+            { "Q W E R T Z U I O P Ü +", "A S D F G H J K L Ö Ä #", "< Y X C V B N M , . - _", "1 2 3 4 5 6 7 8 9 0 ß ´" },   // allemand
+            { "Q W E R T Y U I O P È +", "A S D F G H J K L Ò À Ù", "< Z X C V B N M , . - _", "1 2 3 4 5 6 7 8 9 0 ' Ì" },   // italien
+            { "Q W E R T Y U I O P ´ [", "A S D F G H J K L Ç ~ ]", "\\ Z X C V B N M , . ; /", "1 2 3 4 5 6 7 8 9 0 - =" },  // portugais (ABNT2)
+            { "Q W E R T Y U I O P @ [", "A S D F G H J K L ; : ]", "Z X C V B N M , . / \\ _", "1 2 3 4 5 6 7 8 9 0 - ^" },  // japonais (JIS)
+            { "Q W E R T Y U I O P [ ]", "A S D F G H J K L ; ' \\", "Z X C V B N M , . / _ _", "1 2 3 4 5 6 7 8 9 0 - =" },  // chinois (QWERTY)
+            { "Й Ц У К Е Н Г Ш Щ З Х Ъ", "Ф Ы В А П Р О Л Д Ж Э \\", "Я Ч С М И Т Ь Б Ю . _ _", "1 2 3 4 5 6 7 8 9 0 - =" },   // russe
+        };
+        // Mac AZERTY : chiffres sans Maj = & é " ' ( § è ! ç à ) -, la touche à côté d'Entrée = `, le bas finit par =
+        static const char* macFr[4] = { "A Z E R T Y U I O P ^ $", "Q S D F G H J K L M Ù `", "< W X C V B N , ; : = _", "& É \" ' ( § È ! Ç À ) -" };
+        static std::array<juce::StringArray, 10> cache;
+        const int k = macAlt ? 9 : juce::jlimit (0, 8, l);
+        auto& out = cache[(size_t) k];
+        if (out.isEmpty())
+            for (int r = 0; r < 4; ++r)
+            {
+                juce::StringArray t;
+                t.addTokens (juce::String::fromUTF8 (macAlt ? macFr[r] : rows[k][r]), " ", "");
+                for (int c = 0; c < 12; ++c) out.add (t[c] == "_" ? juce::String() : t[c]);
+            }
+        return out;
+    }
+
+    inline juce::String label (int i) { return juce::isPositiveAndBelow (i, count) ? labels (lang())[i] : juce::String(); }
+
+    // le caractère tapé correspond-il à la touche i ? (majuscules / minuscules confondues)
+    inline bool matchesChar (int i, juce::juce_wchar ch)
+    {
+        if (ch == 0 || ! juce::isPositiveAndBelow (i, count)) return false;
+        const auto up = juce::CharacterFunctions::toUpperCase (ch);
+        auto same = [up] (const juce::String& s) { return s.length() == 1 && juce::CharacterFunctions::toUpperCase (s[0]) == up; };
+        if (same (labels (lang())[i])) return true;
+       #if JUCE_MAC
+        if (lang() == 0 && same (labels (0, true)[i])) return true;
+       #endif
+        return false;
+    }
+
    #if JUCE_WINDOWS
-    static const unsigned scans[] = { 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B,
-                                      0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2B,
-                                      0x56, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35,
-                                      0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D };
-    if (! juce::isPositiveAndBelow (i, (int) (sizeof (scans) / sizeof (scans[0])))) return {};
-    const unsigned vk = MapVirtualKeyW (scans[(size_t) i], 3 /* MAPVK_VSC_TO_VK_EX */);
-    const unsigned ch = MapVirtualKeyW (vk, 2 /* MAPVK_VK_TO_CHAR */) & 0x7fffffffu;   // bit haut = touche morte (^ ¨)
-    if (ch < 32) return {};
-    return juce::String::charToString ((juce::juce_wchar) ch).toUpperCase();
-   #else
-    static const char* keys = "QWERTYUIOP[]ASDFGHJKL;'\`ZXCVBNM,./1234567890-=";
-    return juce::isPositiveAndBelow (i, 47) ? juce::String::charToString ((juce::juce_wchar) keys[i]) : juce::String();
+    // touche Windows (code VK) qui joue la place i : la touche qui porte l'étiquette (sans Maj), sinon la position physique
+    inline int vk (int i)
+    {
+        const auto lab = label (i);
+        if (lab.length() == 1)
+        {
+            const short r = VkKeyScanW ((wchar_t) juce::CharacterFunctions::toLowerCase (lab[0]));
+            if (r != -1 && ((r >> 8) & 0xff) == 0) return r & 0xff;
+        }
+        const unsigned sc = scan (i);
+        return sc != 0 ? (int) MapVirtualKeyW (sc, 3 /* MAPVK_VSC_TO_VK_EX */) : 0;
+    }
    #endif
 }
+
+// touche du clavier d'ordinateur qui joue le chop i (étiquette du pad)
+inline juce::String chopKeyLabel (int i) { return padkeys::label (i); }
 
 class SlicePad : public juce::Component
 {
@@ -584,12 +678,12 @@ public:
         auto r = getLocalBounds().toFloat().reduced (2.0f);
         const auto c = sliceColour (index);
         g.setColour (valid ? c.withAlpha (hot ? 0.75f : 0.22f) : Palette::panel2.withAlpha (0.35f));
-        g.fillRoundedRectangle (r, 8.0f);
+        dz::fillRR (g, r, 8.0f);
         g.setColour (valid ? c.withAlpha (0.8f) : Palette::line);
-        g.drawRoundedRectangle (r, 8.0f, 1.0f);
+        dz::drawRR (g, r, 8.0f, 1.0f);
         g.setColour (valid ? Palette::text : Palette::dim.withAlpha (0.5f));
         // la touche du clavier qui joue ce chop (le numéro seulement au-delà des touches disponibles)
-        const auto key = chopKeyLabel (index);
+        const auto key = chopKeyLabel (index % slicer::padsPerBank);   // la touche qui joue ce pad dans la banque affichée
         g.setFont (uiFont (key.isNotEmpty() ? 18.0f : 15.0f, juce::Font::bold));
         g.drawText (key.isNotEmpty() ? key : juce::String (index + 1), r.reduced (10.0f, 2.0f), juce::Justification::centredLeft);
         // réglages propres à ce chop (clic droit), en petit en bas du pad
@@ -666,7 +760,7 @@ public:
     {
         auto a = getLocalBounds().toFloat();
         g.setColour (Palette::panel2.withAlpha (0.5f));
-        g.fillRoundedRectangle (a, 8.0f);
+        dz::fillRR (g, a, 8.0f);
         const auto pat = proc.getSlicePattern();
         if (pat.empty())
         {
@@ -689,7 +783,7 @@ public:
         {
             const int s = n.pitch - slicer::base();
             g.setColour (sliceColour (s).withAlpha (0.5f + 0.5f * n.vel));
-            g.fillRoundedRectangle ((float) (n.start / len) * a.getWidth(), a.getHeight() - (float) (s + 1) * rh + 1.0f,
+            dz::fillRR (g, (float) (n.start / len) * a.getWidth(), a.getHeight() - (float) (s + 1) * rh + 1.0f,
                                     juce::jmax (3.0f, (float) (n.length / len) * a.getWidth() - 1.0f), juce::jmax (2.0f, rh - 2.0f), 2.0f);
         }
         if (proc.isPreviewing())
@@ -714,13 +808,13 @@ public:
                                                                 &chopAtk, &chopRel, &chopVel, &chopTone, &chopLevel })
             addAndMakeVisible (c);
         for (int i = 0; i < slicer::padsPerBank; ++i) addAndMakeVisible (pads.add (new SlicePad (proc, i)));
-        for (int b = 0; b < 4; ++b)
+        for (int b = 0; b < (slicer::maxSlices + slicer::padsPerBank - 1) / slicer::padsPerBank; ++b)
         {
             auto* bb = bankBtns.add (new juce::TextButton (juce::String::charToString ((juce::juce_wchar) ('A' + b))));
             bb->setClickingTogglesState (true);
             bb->setRadioGroupId (7400);
             bb->setColour (juce::TextButton::buttonOnColourId, Palette::peach);
-            bb->setTooltip (fr ("Banque de pads (comme Serato) : A = tranches 1-16, B = 17-32, C = 33-48, D = 49-64"));
+            bb->setTooltip (fr ("Banque de pads (comme Serato) : A = tranches 1-24, B = 25-48, C = 49-64"));
             bb->onClick = [this, b] { bank = b; proc.sliceBank = b; view.zoomToSlices (b * slicer::padsPerBank, b * slicer::padsPerBank + slicer::padsPerBank - 1); for (int i = 0; i < pads.size(); ++i) pads[i]->setIndex (bank * slicer::padsPerBank + i); };
             addChildComponent (bb);
         }
@@ -938,7 +1032,7 @@ public:
         r.removeFromTop (6);
         {
             auto tb = r.removeFromTop (26);
-            for (int b = 3; b >= 0; --b) { bankBtns[b]->setBounds (tb.removeFromRight (30)); tb.removeFromRight (3); }   // A B C D d'abord (toujours visibles)
+            for (int b = bankBtns.size() - 1; b >= 0; --b) { bankBtns[b]->setBounds (tb.removeFromRight (30)); tb.removeFromRight (3); }   // A B C D d'abord (toujours visibles)
             tb.removeFromRight (6);
             zoneAll.setBounds (tb.removeFromLeft (96)); tb.removeFromLeft (3);
             zoneZoom.setBounds (tb.removeFromLeft (92)); tb.removeFromLeft (3);
@@ -996,9 +1090,10 @@ public:
 
         auto padArea = r.removeFromTop (92);
         for (auto* bb : bankBtns) bb->setVisible (proc.getSliceCount() > slicer::padsPerBank);
-        const int pw = padArea.getWidth() / 8, ph = padArea.getHeight() / 2;
+        // une rangée de pads = une rangée du clavier (12 touches)
+        const int cols = slicer::padsPerBank / 2, pw = padArea.getWidth() / cols, ph = padArea.getHeight() / 2;
         for (int i = 0; i < pads.size(); ++i)
-            pads[i]->setBounds (padArea.getX() + (i % 8) * pw, padArea.getY() + (i / 8) * ph, pw, ph);
+            pads[i]->setBounds (padArea.getX() + (i % cols) * pw, padArea.getY() + (i / cols) * ph, pw, ph);
         r.removeFromTop (10);
 
         recCard = r.removeFromTop (170);
@@ -1039,9 +1134,9 @@ private:
             auto r = getLocalBounds().toFloat().reduced (1.0f);
             const bool over = isMouseOver();
             g.setColour (Palette::peach.withAlpha (over ? 0.22f : 0.12f));
-            g.fillRoundedRectangle (r, 8.0f);
+            dz::fillRR (g, r, 8.0f);
             g.setColour (Palette::peach.withAlpha (over ? 0.9f : 0.55f));
-            g.drawRoundedRectangle (r, 8.0f, 1.3f);
+            dz::drawRR (g, r, 8.0f, 1.3f);
             g.setColour (Palette::text);
             g.setFont (uiFont (15.0f, juce::Font::bold));
             g.drawFittedText (getText(), r.reduced (6.0f, 0.0f).toNearestInt(), juce::Justification::centred, 1, 0.7f);

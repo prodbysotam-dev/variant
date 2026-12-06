@@ -162,6 +162,7 @@ public:
     float getVoicePosition (int voice, int layer) const { return voicePositions[(size_t) voice][(size_t) layer].load (std::memory_order_relaxed); }
     int getLastVariant (int layer) const { return roundRobins[(size_t) layer].last.load(); }
     int selectedLayer = 0;   // couche affichée dans l'interface
+    bool foldsClosedOnce = false;   // version A : les cases repliables sont fermées au chargement du plugin (pas à chaque réouverture de la fenêtre)
 
     // Bibliothèque
     void ensureLibrary();
@@ -185,6 +186,18 @@ public:
     bool isHostPlaying() const { return hostPlayingA.load(); }   // FL en lecture (Play)
     int getScale() const;
     double getHostBpm() const { return hostBpm.load(); }
+    // version D (Orbite) : pad Morph et ligne du temps, gardés tant que le plugin est chargé (la fenêtre peut se fermer)
+    struct OrbitUi
+    {
+        std::array<std::vector<float>, 4> corners;    // 4 versions du son (valeurs normalisées des réglages qui le façonnent)
+        float x = 0.0f, y = 0.0f;                     // position du point (0..1)
+        bool orbitOn = false;
+        int orbitBars = 2;
+        double orbitPhase = 0.0;
+        std::vector<std::vector<float>> moments;       // tous les réglages, à chaque changement fait à la main
+        std::vector<double> times;
+        int at = -1;                                   // moment affiché (-1 = maintenant)
+    } orbitUi;
 
     void applyChordStyle (int mood);
     void applyArpStyle (int mood);

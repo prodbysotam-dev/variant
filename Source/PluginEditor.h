@@ -5,10 +5,13 @@
 #include "Obliterate.h"
 #include "SynthUI.h"
 #include "Telemetry.h"
+#include "Updater.h"
 #include "WheelHook.h"
 #include "SideTicker.h"
+#include "Workspace.h"
 #include "ThemeArt.h"
 #include "AboutPanel.h"
+#include "DesignD.h"
 #include <map>
 
 // Aide : liste des raccourcis clavier
@@ -148,7 +151,7 @@ public:
 
     static constexpr int baseW = 900, baseH = 730;
     // taille logique (avant zoom) : libre en largeur et en hauteur, jamais sous le minimum
-    static inline const int minLogW = ui::sidebar() ? 960 : 760;   // V2 : la barre latérale prend de la largeur, les pages gardent la leur
+    static inline const int minLogW = design::on() ? 1000 : (ui::sidebar() ? 960 : 760);   // V2 : la barre latérale prend de la largeur, les pages gardent la leur
     static constexpr int minLogH = 560;
     static int defLogW() { return ui::level >= 3 ? 1260 : (ui::level >= 2 ? 1080 : baseW); }
     // forme de la fenêtre retenue à part pour chaque version d interface (Variant 1 / 2 / 3 partagent les réglages)
@@ -179,6 +182,9 @@ private:
         void mouseUp (const juce::MouseEvent&) override { last = juce::Time::getMillisecondCounterHiRes(); }
         void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override { last = juce::Time::getMillisecondCounterHiRes(); }
     } touch;
+    wheel::HoverTracker hoverWatch;
+    struct ClickListener : juce::MouseListener { std::function<void()> fn; void mouseDown (const juce::MouseEvent&) override { if (fn) fn(); } } clickFocus;
+    bool ownsKeyboardFocus() const;   // molette : sur quoi la souris est posée, et depuis quand
     std::vector<float> paramSnap, paramBefore;
     double paramChangedAt = 0.0;
     bool paramPending = false;
@@ -236,6 +242,10 @@ private:
     ShortcutsOverlay help;
     telemetry::StatsPanel statsPanel;
     telemetry::ReportPanel reportPanel;   // Réglages > Signaler un bug
+    updater::Banner updateBanner;          // « Variant 3.30 est disponible » (en bas, ne bloque rien)
+   #if ! VARIANT_PUBLIC
+    updater::PublishPane publishPane;      // écran du créateur > Mises à jour
+   #endif
     telemetry::HandleGate handleGate;
     telemetry::BlockedScreen blockedScreen;
     std::unique_ptr<SparkleOverlay> sparkles;
@@ -250,6 +260,7 @@ private:
     // pages détachables
     juce::Component* pageAt (int i) const;
     void detachPage (int i, bool restorePosition = true);
+    void fitKeyboard (juce::Rectangle<int> keys);
     void reattachPage (int i);
     juce::TextButton detachButton { juce::String::fromUTF8 ("⧉") };
     DetachedPlaceholder placeholder;
@@ -297,6 +308,32 @@ private:
     void setKeyboardShown (bool on);
     std::unique_ptr<synthui::FxStrip> sideFx;      // V3 : colonne qui défile à droite (effets rapides sur Son / Arpège / Synthé)
     std::unique_ptr<SideTicker> sideTicker;        // V3 : cartes vivantes sur les autres pages
+    // refonte (A / B / C) : barre des espaces à gauche + panneau latéral propre à chaque espace
+    std::unique_ptr<workspace::SidePane> sidePane;
+    std::unique_ptr<workspace::SynthRow> synthRow;
+    workspace::AddLayerRow addLayerRow;   // petit + sous les couches 1 et 2
+    std::unique_ptr<workspace::FxLane> fxLane;
+    std::unique_ptr<workspace::PluginsPane> pluginsPane;
+    std::unique_ptr<TakeCard> sideTake, sideArpTake;
+    juce::TextButton notesProgBtn, notesArpBtn, addFxBtn;
+    juce::Rectangle<int> railArea, sidePaneArea;
+    // version D (Orbite) : dock en bas, pilule de recherche, colonne Labo (Morph + Remonter le temps), barre de commande
+    std::unique_ptr<orbit::Lab> lab;
+    std::unique_ptr<orbit::CommandBar> cmdBar;
+    std::unique_ptr<orbit::Macros> macros;
+    juce::String toastText;
+    double toastAt = 0.0;
+    void toast (const juce::String& t) { toastText = t; toastAt = juce::Time::getMillisecondCounterHiRes(); root.repaint (statusArea); }
+    orbit::SearchPill searchPill;
+    juce::TextButton labBtn;
+    juce::Rectangle<int> dockArea, labArea, topArea;
+    void openCommandBar();
+    void layoutOrbit (juce::Rectangle<int> full, bool side, juce::Rectangle<int>& out);
+    void paintOrbit (juce::Graphics& g);
+    juce::String sideKey;
+    int sideTick = 0;
+    void fillSidePane (bool force = false);
+    int navOf (int tab) const { return tab; }   // chaque page a sa place dans la barre
     AboutPanel aboutPanel;                         // panneau du logo V : Variant, designed by, liens
     LogoHotspot logoHot;
     void showAbout (bool pin);
